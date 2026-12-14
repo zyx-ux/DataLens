@@ -1,0 +1,46 @@
+# Runtime data, uploads and local settings
+/backend/data/
+/data/
+/output/
+*.sqlite
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+.env
+.env.*
+*.local
+*.pem
+*.key
+*.p12
+*.pfx
+# Local credentials and private overrides
+/secrets/
+/credentials/
+# Temporary files and test logs
+*.log
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+.cache/
+.tox/
+.nox/
+htmlcov/
+*.tsbuildinfo
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+# Frontend
+node_modules/
+dist/
+coverage/
+# Editors and operating systems
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
