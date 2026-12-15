@@ -1,26 +1,46 @@
 # DataLens
 
-DataLens 是面向科研人员、大学生和数据分析初学者的本地数据分析工作台。V0.3 提供从 CSV 导入、分页预览、类型识别、描述统计和只读质量分析到预处理、派生版本与 Python 复现的工作流程。首次打开可直接查看内置合成企鹅数据。
+DataLens 是面向科研和教学的本地 CSV 数据分析工作台。你可以检查实验记录、预览处理结果、保存独立的派生版本，再用 Python 复现实验。
 
 [English](README.md) · [长期开发规范](AGENTS.md) · [产品说明](docs/PRODUCT.md) · [架构与 API](docs/ARCHITECTURE.md) · [路线图](docs/ROADMAP.md) · [开发进度](docs/PROGRESS.md) · [验收记录](docs/VERIFICATION.md) · [更新日志](CHANGELOG.md)
 
-在仓库根目录运行 `git show --no-patch v0.3.0` 可查看本地附注标签及对应提交。
+![工作台显示内置合成企鹅数据](docs/screenshots/workbench.jpg)
+
+| 工作区 | V0.3 当前功能 |
+| --- | --- |
+| 预览与统计 | 分页核对原始单元格文本、字段类型、描述统计和缺失分布。 |
+| 数据质量 | 只读检查重复、潜在异常、字段变异性和分组时间断点。 |
+| 数据预处理 | 对照处理前后结果，复用配置，通过父版本和 SHA-256 追溯来源。 |
+
+下文的启动脚本、依赖锁和 Docker 配置适用于 `v0.3.0` 归档后的 `main`。许可证待项目负责人决定。[候选方案](LICENSE_CANDIDATES.md)
+
+## 快速开始
+
+Windows 安装 64 位 Python 3.12、Node.js 24（含 npm）和 Git。从仓库的 **Code** 复制地址，用 `git clone` 克隆到本机，在仓库根目录打开 PowerShell 运行
+
+```powershell
+.\scripts\start-windows.cmd
+```
+
+脚本检查端口、准备 `backend/.venv`、安装锁定的 Python 依赖，并在缺少 Vite 时执行 `npm ci`。首次安装需联网。后端启动后打开 `http://127.0.0.1:5173/`。在启动窗口按 `Ctrl+C` 停止两项服务。前端锁文件变更后，请在 `frontend/` 手动执行 `npm.cmd ci` 再启动。
+
+若 Python 位于 `PATH` 外，首次启动前把 `$env:DATALENS_PYTHON` 设为 Python 3.12 可执行文件的完整路径。也可以按下列步骤手动安装。
 
 ## 在 Windows 本地运行
 
 1. 安装 64 位 Python 3.12、Node.js 22.12 或更新版本以及 Git。安装后重新打开 PowerShell，使用 `py -3.12 --version`、`node --version`、`npm.cmd --version` 和 `git --version` 确认命令可用。
-2. 打开两个 PowerShell 窗口，将它们都切到仓库根目录，例如 `Set-Location D:\DataLens`。
+2. 在仓库根目录打开两个 PowerShell 窗口。
 
 ### 窗口一 · 后端
 
 ```powershell
 Set-Location .\backend
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements-lock.txt
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-没有 `py` 时，用 `python --version` 确认版本为 3.12，再执行 `python -m venv .venv`。如果 `python` 打开 Microsoft Store，请检查 Python 是否已安装，或用已安装的 Python 3.12 可执行文件绝对路径执行 `-m venv .venv`。上面的命令使用虚拟环境中的 Python，可以直接运行。仅运行产品时，也可安装 `requirements.txt`。
+没有 `py` 时，用 `python --version` 确认版本为 3.12，再执行 `python -m venv .venv`。如果 `python` 打开 Microsoft Store，请用已安装的 Python 3.12 可执行文件绝对路径执行 `-m venv .venv`。仅运行产品时，也可用 `-r requirements.txt -c requirements-lock.txt` 安装运行依赖。
 
 ### 窗口二 · 前端
 
@@ -44,6 +64,8 @@ npm.cmd run dev
 
 选中数据集后，点击左侧 **数据质量**。可上传[八行合成数据](docs/examples/quality_example.csv)，按[核对步骤](docs/PRODUCT.md#合成数据示例)检查缺失、重复、潜在异常和时间断点。
 
+![质量概览显示 1 个缺失单元格和 2 条重复记录](docs/screenshots/quality-overview.jpg)
+
 | 视图 | 操作与解读 |
 | --- | --- |
 | 质量概览 | 核对行列规模、缺失单元格及比例、含缺失行、完全重复行、潜在异常单元格和常量字段。概览对所有数值列固定使用 1.5 倍 IQR。 |
@@ -59,19 +81,21 @@ npm.cmd run dev
 
 ## 预处理与版本复现
 
-1. 打开 **数据预处理**。用八行样例选择 `value` 中位数填充，添加一步整行去重。点击 **运行预览**，核对行数 8 → 7、列数 4 → 4、缺失单元格 1 → 0。两张表各显示前 10 行，统计覆盖全表。
+1. 打开 **数据预处理**。用八行样例选择 `value` 中位数填充（10），点击 **添加步骤**，选择 **重复值处理**，留空组合字段以整行去重。点击 **运行预览**，核对行数 8 → 7、列数 4 → 4、缺失单元格 1 → 0。两张表各显示前 10 行，统计覆盖全表。
 2. 选中步骤可改参数，**撤销末步** 移除最后追加的一步。修改后重新运行预览。展开 **处理配置** 保存有名称的流程，在其他字段兼容的数据集上可加载配置并重新拟合。
 3. 展开 **Python 处理脚本** 下载 `process.py`。在后端依赖环境执行 `python process.py input.csv output.csv`，传入预览时所用父版本的 CSV 和新的输出路径。脚本校验输入和结果的 SHA-256。
 4. 确认变更后点击 **保存为派生数据集**，工作台会打开新版本。用 **导出当前 CSV** 下载当前版本。在 **处理历史** 查看来源、父版本、时间、参数、变化及校验值。CSV 仅含表头和记录，显式类型由本地元数据保存。
 
-支持缺失处理、去重、潜在异常标记或处理、字段管理、类型转换、条件筛选、缩放与编码。统计参数在当前表上拟合。预测研究须先划分数据，仅在训练集拟合。后向填充、插值会使用未来信息，插值前请确认行序为同一等间隔序列。详见[处理规则](docs/ARCHITECTURE.md#数据预处理与版本接口)。
+![中位数填充与整行去重的处理前后对照](docs/screenshots/processing.jpg)
+
+支持缺失处理、去重、潜在异常标记或处理、字段管理、类型转换、条件筛选、缩放与编码。统计参数在当前表上拟合。预测研究须先划分数据，仅在训练集拟合。后向填充、插值会使用未来信息。八行样例第 4 行属于 A 站，下一行属于 B 站，直接线性插值会跨站得到 10.5。真实序列请先拆分站点、按时间升序排列并核实等间隔，再逐组处理。[处理规则](docs/ARCHITECTURE.md#数据预处理与版本接口)
 
 ## 数据位置
 
 原始与派生文件保存在 `backend/data/uploads/`，SQLite 元数据、统计、版本和配置保存在 `backend/data/datasets.sqlite3`。重启后可以重新打开各个版本。需要迁移或备份时，先停止后端，再复制整个数据目录。若需指定存储位置，在启动后端前用 PowerShell 设置仓库外的绝对路径。
 
 ```powershell
-$env:DATALENS_DATA_DIR = 'D:\DataLensWorkspaceData'
+$env:DATALENS_DATA_DIR = Join-Path $env:LOCALAPPDATA 'DataLens\workspace'
 ```
 
 用户文件与运行数据均保存在本机。V0.3 面向单用户，在回环地址运行。
@@ -96,6 +120,32 @@ npm.cmd run build
 Windows 下可在 `backend/` 运行 `.\.venv\Scripts\python.exe benchmark.py`。脚本用独立临时目录和有界测试参数处理 42 万行 × 19 列合成数据。日常服务沿用上面的默认限制。
 
 测试命令、合成数据核对、浏览器检查和依赖审计见[验收记录](docs/VERIFICATION.md)。提交前请对照忽略规则检查暂存内容，排除上传文件、数据库、本地凭据和构建产物。参见 [.gitignore](.gitignore)。
+
+## 技术架构与项目目录
+
+前端使用 Vue 3、TypeScript、Vite、Element Plus 和 ECharts。FastAPI 接收 CSV，使用 Pandas 和 NumPy 计算统计结果，调用预处理与脚本生成模块，通过 SQLite 保存元数据。服务面向回环地址上的本机单用户，Docker 通过 Nginx 提供同源访问。
+
+```text
+backend/app/       FastAPI 路由、CSV/统计、质量、预处理、存储
+backend/tests/     后端单元测试与接口测试
+frontend/src/      Vue 页面、共享 API 类型、质量与预处理视图
+docs/              产品、架构/API、验收、示例和界面预览
+.github/           CI、Issue 表单和 Pull Request 模板
+docker/            后端镜像、前端镜像和 Nginx 代理
+scripts/           Windows 一键启动脚本
+```
+
+实验性本地容器方案可先运行 `docker compose config`，再运行 `docker compose up --build`，打开 `http://127.0.0.1:8080/`。命名卷保存 SQLite 和 CSV。执行 `docker compose down` 停止服务并保留卷。
+
+容量受各项上限共同约束。例如 19 列数据默认最多 26,315 行。`DATALENS_DATA_DIR` 仅指定存储位置。Docker 代理另限 10 MiB。大文件实验可参考[容量配置](docs/ARCHITECTURE.md#容量配置)。
+
+## 路线图、贡献与已知限制
+
+V0.1 是 CSV 工作台，V0.2 是数据质量分析，V0.3 是预处理和版本历史。V0.4 探索性可视化及后续科研分析阶段仍在规划，本版本尚未实现。详见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
+
+提交 Pull Request 前请阅读 [`CONTRIBUTING.md`](CONTRIBUTING.md)，报告漏洞前请阅读 [`SECURITY.md`](SECURITY.md)。V0.3 的关键限制包括本地单用户、内存处理、默认 10 MiB/100,000 行/500,000 单元格上限、固定秒数时间间隔，以及预处理插值按当前行序执行、不会自动按时间排序或推断分组。完整统计口径和限制见架构与进度文档。
+
+## 故障排查
 
 | 现象 | 检查方法 |
 | --- | --- |

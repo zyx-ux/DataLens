@@ -1,21 +1,41 @@
 # DataLens
 
-DataLens is a local data analysis workbench for researchers and students. V0.3 adds preprocessing pipelines and version history to CSV import, paginated previews, descriptive statistics and read-only quality checks. A synthetic penguin dataset is available on first launch.
+DataLens is a local CSV workbench for research and teaching. Inspect a dataset, preview a sequence of changes, then save a derived version and reproduce it in Python. The interface is in Simplified Chinese.
 
 [简体中文](README_zh.md) · [Development rules](AGENTS.md) · [Product](docs/PRODUCT.md) · [Architecture and API](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Progress](docs/PROGRESS.md) · [Verification](docs/VERIFICATION.md) · [Changelog](CHANGELOG.md)
 
-Inspect the local release with `git show --no-patch v0.3.0`.
+![DataLens showing the built-in synthetic penguin sample](docs/screenshots/workbench.jpg)
+
+| Workspace | What you can do in V0.3 |
+| --- | --- |
+| Preview and statistics | Page through original text, check inferred types, distributions and missing values. |
+| Data quality | Investigate duplicates, potential outliers, field variation and gaps by group. |
+| Preprocessing | Compare before and after, reuse recipes and trace each version to its parent with SHA-256 digests. |
+
+The launcher, lock file and Docker instructions below apply to `main` after the `v0.3.0` archive. License selection is pending. [License candidates](LICENSE_CANDIDATES.md)
+
+## Quick start
+
+On Windows, install 64-bit Python 3.12, Node.js 24 with npm and Git. Clone the repository using the URL under **Code**, open PowerShell in the checkout and run
+
+```powershell
+.\scripts\start-windows.cmd
+```
+
+The launcher checks the ports, prepares `backend/.venv`, installs locked Python packages and runs `npm ci` if Vite is missing. The first run needs access to the package registries. After API startup, open `http://127.0.0.1:5173/`. Press `Ctrl+C` in the launcher window to stop both processes. After a frontend lock change, run `npm.cmd ci` in `frontend/` before restarting.
+
+If Python is outside `PATH`, set `$env:DATALENS_PYTHON` to its full executable path before the first run. For a manual installation use the steps below.
 
 ## Run locally on Windows
 
-Install 64-bit Python 3.12, Node.js 22.12 or later, and Git. Use two PowerShell windows. Run the commands in each window from the repository root.
+Check `py -3.12 --version`, `node --version`, `npm.cmd --version` and `git --version`. Use two PowerShell windows, each starting in the repository root.
 
 **Window 1 · FastAPI**
 
 ```powershell
 Set-Location .\backend
 py -3.12 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements-lock.txt
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
@@ -37,6 +57,8 @@ To use another API port, set Uvicorn's `--port` in window 1 and set the same por
 
 Select a dataset and open **数据质量** in the sidebar. Try the [eight-row synthetic CSV](docs/examples/quality_example.csv) and compare the results with the [expected counts](docs/PRODUCT.md#合成数据示例).
 
+![Quality overview with one missing cell and two duplicate rows](docs/screenshots/quality-overview.jpg)
+
 | View | What to check |
 | --- | --- |
 | 质量概览 | Review dimensions, missing cells and rows, full-row duplicates, potential outlier cells and constant fields. The overview always uses 1.5 × IQR for all numeric fields. |
@@ -52,13 +74,17 @@ Numeric statistics use double precision. Columns that fail the precision check, 
 
 ## Process and version data
 
+Try this with `quality_example.csv`. Under **数据预处理**, fill `value` with its median (10). Select **添加步骤** → **重复值处理** and leave all fields unchecked for full-row deduplication. Run **运行预览**. The result has 7 rows, 4 columns and no missing cells. The original keeps all 8 rows.
+
+![Median fill followed by full-row deduplication](docs/screenshots/processing.jpg)
+
 Open **数据预处理**. Choose an operation and field, add steps in order and run **运行预览**. Compare the first ten rows on each side and the full-table counts. Select a step to edit its parameters, or use **撤销末步** to remove the last added step. Re-run the preview after edits.
 
 The workbench supports missing values, deduplication, outlier flags, clipping and deletion, column management, type conversion, numeric, category and time filters, scaling and categorical encoding. **处理配置** saves a reusable sequence locally. **保存为派生数据集** creates a new dataset with its own CSV, parent, source, UTC timestamp, ordered parameters, changes and SHA-256 digests. Use **导出当前 CSV** to export the selected version. Back up the entire data directory, including SQLite and all CSVs.
 
 Open **Python 处理脚本** after preview and download `process.py`. With the backend dependencies installed, run `python process.py input.csv output.csv` using the exact parent CSV and a new output path. The script verifies both hashes. Explicit type annotations are stored in DataLens metadata because CSV has no schema.
 
-Statistical transformations fit the current table. Split data before predictive studies and fit only on training observations. Backward filling and interpolation use future rows. Process one ordered, equally spaced series at a time for interpolation.
+Statistical transformations fit the current table. Split data before predictive studies and fit only on training observations. Backward filling and interpolation use future rows. Separate groups, sort each by time and verify equal spacing before interpolating. In the example, row 4 belongs to A but the next value belongs to B. Row-based interpolation returns 10.5 across stations. Use the median example above for the walkthrough.
 
 ## CSV format and storage
 
@@ -86,3 +112,43 @@ npm.cmd run build
 To try the built frontend with the local backend running, run `npm.cmd run preview` and open `http://127.0.0.1:4173/`.
 
 See the [verification record](docs/VERIFICATION.md) for test commands, synthetic-data checks, browser coverage and dependency audits. Before committing, review staged files for uploads, databases, credentials and local artifacts alongside the [ignore rules](.gitignore).
+
+## Architecture and repository layout
+
+The Vue 3, TypeScript and Vite frontend uses Element Plus and ECharts. FastAPI
+routes requests to CSV parsing, Pandas and NumPy statistics, preprocessing, script
+generation, and the SQLite-backed store. The default boundary is one local
+user on loopback; Docker adds a local Nginx frontend but does not add
+authentication.
+
+```text
+backend/app/       FastAPI routes, CSV/statistics, quality, processing, store
+backend/tests/     Backend unit and API tests
+frontend/src/      Vue views, shared API types, quality and processing panels
+docs/              Product, architecture/API, verification, examples, previews
+.github/           CI, issue forms, pull request template
+docker/            Backend image, frontend image, and Nginx proxy
+scripts/           Windows one-click launcher
+```
+
+For the experimental local container setup, run `docker compose config` then `docker compose up --build` and open
+`http://127.0.0.1:8080/`. The named Docker volume stores the SQLite database
+and CSV files. Stop with `docker compose down`; remove the volume only after
+backing up data and confirming that removal is intended.
+
+Use [the capacity example](docs/ARCHITECTURE.md#容量配置) for isolated larger runs. `DATALENS_DATA_DIR` selects storage only. All limits apply together, so 19 columns allow at most 26,315 data rows by default. The Docker proxy also enforces 10 MiB.
+
+## Roadmap, contribution, and limitations
+
+V0.1 covers the CSV workbench, V0.2 quality analysis, and V0.3 preprocessing
+and version history. V0.4 exploratory visualization and later scientific
+analysis stages remain planned and are not implemented in this release. See
+[`docs/ROADMAP.md`](docs/ROADMAP.md).
+
+Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request
+and [`SECURITY.md`](SECURITY.md) before reporting a vulnerability. Key V0.3
+limitations are single-user loopback operation, in-memory processing, default
+10 MiB/100,000-row/500,000-cell limits, fixed-second time intervals, and the
+fact that preprocessing interpolation follows current row order without
+automatic time sorting or group inference. See the architecture and progress
+documents for the full statistical definitions and known limits.

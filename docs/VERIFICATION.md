@@ -1,5 +1,32 @@
 # DataLens 验收记录
 
+## 首次 GitHub 发布准备复测 · 2026-12-15
+
+Windows、Python 3.12.16、pip 26.3、pytest 9.0.3、Node.js 24.21.0、npm 11.19.0、Vitest 4.1.12、Vite 7.3.8、Git 2.55.0.windows.5。起点为干净的 `main`（`d2f112b`）。本文的临时路径用功能名称代替。发布决策与操作见[发布手册](RELEASE.md)。
+
+### 安装、测试和审计
+
+| 范围 | 执行与结果 |
+| --- | --- |
+| 仓库基线 | `backend/` 执行 `.\.venv\Scripts\python.exe -m pytest`，111 项通过。`frontend/` 执行 `npm.cmd test` 和 `npm.cmd run build`，45 项通过，类型检查及生产构建成功。 |
+| 独立目录 | `git archive` 提取基线的 `backend`、`frontend`、`docs/examples`。新建 Python 3.12 虚拟环境，以 `python -m pip install --only-binary=:all: -r backend/requirements-dev.txt -c backend/requirements-lock.txt` 解析安装。`pip freeze` 与最终锁的 26 项一致，剔除了旧环境额外的 `certifi`、`httpcore` 和 `httpx`。`python -m pip check` 通过，`backend/` 的 `python -m pytest -q` 再次通过 111 项。 |
+| 新前端目录 | `npm.cmd ci --prefer-offline --no-audit` 安装 102 个包。npm 提示 `esbuild@0.28.2` 的安装脚本未列入 `allowScripts`。`npm.cmd test` 再次通过 45 项，`npm.cmd run build` 通过。可复用下载缓存。 |
+| 依赖风险 | 仓库前端 `npm.cmd audit --json` 报告 152 个依赖，漏洞数 0。独立安装 pip-audit 2.10.1，`python -m pip_audit -r backend/requirements-lock.txt --no-deps --disable-pip --progress-spinner off` 报告 0 个已知漏洞。扫描器提示补充哈希。Python 锁固定版本，缺少分发包哈希。结论限于检查时的版本和漏洞库。 |
+| 配置 | 用 PyYAML 解析工作流、两份 Issue 表单及 Compose，核对 Actions 三个 v6 标签的提交 ID。用 pip 的 `--dry-run --ignore-installed --only-binary=:all:` 与 manylinux x86-64 平台参数、`-r backend/requirements.txt -c backend/requirements-lock.txt` 预解析运行包。该检查使用 Windows 解释器。Docker CLI 缺失，容器构建、卷权限、Nginx 联调和 GitHub 托管任务留待目标环境实测。 |
+
+### Windows 联调和计算复核
+
+- 在上述临时源码目录放入最终启动脚本和锁。`DATALENS_PYTHON` 指向本机 Python 3.12，`DATALENS_DATA_DIR` 指向仓库外新目录，`DATALENS_API_PORT=8189`。运行 `scripts\start-windows.cmd` 创建另一套 `backend/.venv` 并直接安装锁，复用刚安装的前端依赖。启动期间代理短暂返回 500，Uvicorn 就绪后 `127.0.0.1:5173/api/health` 返回 `ok`。`Ctrl+C` 后确认两端口均释放。缺少 `py` 的机器验证了显式路径分支。
+- 浏览器操作真实文件选择器上传[人工样例](examples/quality_example.csv)，查看质量概览，运行 `value` 中位数填充与整行去重。前端日志中错误与警告均为 0。[截图](screenshots/README.md)只取本轮合成数据。内置企鹅样本为 144 行、14 个缺失单元格，API 第二页 10 行。
+- 通过 Vite 代理用临时 Node 脚本独立计算并断言。七个有效值的均值 23、样本标准差 33.51616525399845、样本方差约 1123.3333。缺失率 1/32，重复 2、冗余 1、常量 1，IQR 上界 12.5，严格越界 1，Z-Score 阈值 3 时为 0。按站点每日检查缺口分别为 2 和 0。顺序插值第 4 行得到跨站的 10.5，表明质量分析的分组与排序仅作用于该项检查。
+- 对中位数填充及整行去重执行预览、保存、导出，结果 7 行 × 4 列、0 个缺失。将 API 返回的 Python 源码传给独立环境 `python -I -` 执行，输出与导出逐字节一致，SHA-256 为 `9d269a5bcd4b9ef68b21ac525c6c18fa51fb1f913eabff7b00124fe01213477c`。保存前后原件均与输入相同，SHA-256 为 `000c11d818ae83e7413fc0edb484e0fc099147a0ed6a1e413428472a2ca8c3c0`。另有三组 pytest 独立文件回放测试。
+- 通过代理分别提交 100,001 行、500,004 单元格和 129 列测试体，均返回 413。Node 直接发送 10 MiB + 1 字节至 Vite 时出现一次 `ECONNRESET`。直连 Uvicorn，声明同一长度并使用 `Expect: 100-continue` 得到 `413 file_too_large`。正常界面在发送前检查 `File.size`。直接 API 调用者应预检字节数。
+- 临时副本 `backend/` 执行 `.\.venv\Scripts\python.exe benchmark.py`。合成 420,000 × 19，24,925,157 字节。默认 413，隔离扩容配置上传 19.298 秒、预览 3.421 秒、保存 17.773 秒、导出 0.031 秒、末行读取 1.141 秒。进程峰值工作集 720.2 MiB，包含客户端。结果 400,000 行、24,292,958 字节，原件及派生校验通过。单次单机结果，不代表并发容量。
+
+### 版本与数据边界
+
+基线 `git log --all` 共 6 个提交，`main` 与两个标签可达 99 个文件内容对象、68 个历史路径。复查作者、提交者、标签作者、提交说明、历史路径及对象内容。常用凭据、邮箱、个人标识、数据库与个人目录特征扫描未在发布历史中发现用户数据或密钥。两份 CSV 为项目合成样本。历史中文 README 曾使用盘符路径举例。当前运行路径由项目位置或启动配置决定。额外检查发现本机对象库存在历史引用范围外的私人文件痕迹。只发布已审查引用，禁止直接分享工作目录或 `.git`。模式检查存在漏检可能。Git 提示部分工作副本 LF 将转为 CRLF，两个 CSV 已固定 LF。
+
 ## 0.3.0 本地验收 · 2026-12-15
 
 Windows、Python 3.12.16、pytest 9.0.3、Pandas 3.0.1、NumPy 2.4.2、Node.js 24.21.0、npm 11.19.0、Vitest 4.1.12、Vite 7.3.8。基线 `main` 与 `v0.2.0` 均指向 `68e9832`，起始工作区干净。所有测试数据来自人工生成记录或仓库合成样本。

@@ -174,4 +174,24 @@ V0.3 面向单用户本机使用。应用依赖回环地址及本地文件权限
 
 `create_app` 的 `max_upload_bytes`、`max_rows`、`max_cells` 供隔离容量验证覆盖。`benchmark.py` 使用 48 MiB、450,000 行、8,500,000 单元格和 128 列，默认入口沿用 10 MiB、100,000 行、500,000 单元格和 128 列。派生 CSV 受同一组限制。测量方法和结果见[验收记录](VERIFICATION.md)。
 
+### 容量配置
+
+固定列数 C 时，最多读取 `min(max_rows, floor(max_cells/C))` 条数据记录，同时检查字节数和最多 128 列。`GET /api/config` 只报告字节上限。前端在上传前按文件大小检查，行列与单元格数由后端解析时检查。`DATALENS_DATA_DIR` 用于选择数据目录。日常入口使用默认容量。
+
+在 `backend/` 使用 PowerShell 和独立目录进行一次有界实验，先按实际空闲内存评估规模。下例使用与 `benchmark.py` 相同的参数，启动单进程服务。
+
+```powershell
+$trial = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()))
+$env:DATALENS_DATA_DIR = $trial.FullName
+.\.venv\Scripts\python.exe -c "import uvicorn; from app.main import create_app; uvicorn.run(create_app(max_upload_bytes=48*1024**2, max_rows=450000, max_cells=8500000), host='127.0.0.1', port=8172)"
+```
+
+另开窗口在 `frontend/` 设置 `$env:DATALENS_API_PORT = '8172'` 后执行 `npm.cmd run dev`。该实验的数据位于 `$trial.FullName`。重新打开大表需沿用同一目录和足够的行数、单元格预算。时间分析分组页码仍上限 100,000，分组很多时可增大 `page_size`。完成后停止两项服务，关闭实验窗口。默认 Docker 入口有独立的代理和应用上限。
+
+### 本地容器边界
+
+在仓库根目录执行 `docker compose config`，再执行 `docker compose up --build`。Nginx 将构建产物及 `/api/` 统一提供给 `127.0.0.1:8080`，限制 Host 为 `localhost` 或 `127.0.0.1`，请求体最多 10 MiB。后端在容器内监听 `0.0.0.0:8000`，仅通过 Compose 网络访问。只将可信容器接入该网络。宿主机入口只绑定 IPv4 回环，应用依赖本机访问权限。
+
+后端以 UID 10001 运行，SQLite 与 CSV 位于 `datalens-data` 命名卷的 `/app/data`，与 Windows 默认目录分离。用 `docker compose stop` 停服后备份整个卷，`docker compose down` 保留卷。迁移时保持文件属主可写。容器构建上下文由根目录 `.dockerignore` 按所需源码、配置与合成样本放行。镜像基础标签会随上游更新，版本锁针对应用依赖。
+
 上传在内存中校验并计算统计。预览与质量分析每次请求都解析有大小上限的上传原件。时间分析只对实际观察到的时刻去重、排序并计算网格索引差，无须创建完整时间轴。大数据集或并发访问的吞吐取决于本机资源。SQLite 快照与原件分开保存，备份时需要包含二者。
