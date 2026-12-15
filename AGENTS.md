@@ -13,9 +13,10 @@ DataLens 是持续维护的科研数据分析工作台。所有开发任务和�
 
 ## 技术架构与目录
 
-- V0.1 为本地 CSV 数据集工作台，V0.2 增加只读数据质量分析。具体范围以 `docs/PRODUCT.md` 为准，当前进度见 `docs/PROGRESS.md`，后续计划见 `docs/ROADMAP.md`。
+- V0.1 为本地 CSV 数据集工作台，V0.2 增加只读数据质量分析，V0.3 增加数据预处理与数据版本管理。具体范围以 `docs/PRODUCT.md` 为准，当前进度见 `docs/PROGRESS.md`，后续计划见 `docs/ROADMAP.md`。
 - `frontend/` 使用 Vue 3、TypeScript、Vite、Element Plus 和 ECharts。共享 API 类型和请求位于 `src/api.ts`，数据质量视图与方法示例位于 `src/quality/`。
 - `backend/` 使用 FastAPI、Pandas、NumPy 和 SQLite。路由位于 `app/main.py`，CSV 解析和描述统计位于 `app/csv_analysis.py`，持久化位于 `app/store.py`，质量统计与时间分析分别位于 `app/quality.py` 和 `app/time_quality.py`。
+- 预处理界面位于 `frontend/src/processing/`。后端 `app/preprocess.py` 校验流程与保存请求，`app/processing.py` 执行变换，`app/script.py` 打包共享实现。修改算法时同时验证独立脚本与导出 CSV 的字节一致性。
 - 接口、输入限制、统计定义和运行边界见 `docs/ARCHITECTURE.md`。修改相关行为时同步维护类型、文档和测试。
 
 ## Git 版本管理

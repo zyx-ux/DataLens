@@ -1,10 +1,10 @@
 # DataLens
 
-DataLens is a local data analysis workbench for researchers and students. The validated V0.2 baseline adds read-only data quality analysis to the CSV uploader, paginated preview, automatic field typing, descriptive statistics, and missing-value chart. A synthetic penguin dataset is available on first launch.
+DataLens is a local data analysis workbench for researchers and students. V0.3 adds preprocessing pipelines and version history to CSV import, paginated previews, descriptive statistics and read-only quality checks. A synthetic penguin dataset is available on first launch.
 
 [简体中文](README_zh.md) · [Development rules](AGENTS.md) · [Product](docs/PRODUCT.md) · [Architecture and API](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Progress](docs/PROGRESS.md) · [Verification](docs/VERIFICATION.md) · [Changelog](CHANGELOG.md)
 
-The local release reference is `v0.2.0`. To inspect the annotated tag and its commit, run `git show --no-patch v0.2.0`.
+Inspect the local release with `git show --no-patch v0.3.0`.
 
 ## Run locally on Windows
 
@@ -48,7 +48,17 @@ Select a dataset and open **数据质量** in the sidebar. Try the [eight-row sy
 
 Open **方法与 Python** on any view for the method, formula, settings, use cases, limitations and example code. Run examples with the original CSV in the working directory or update the file path. The built-in CSV is in `backend/app/sample/`. DataLens leaves the original bytes intact and never deletes flagged records.
 
-Each indicator has its own definition. Pandas may convert integers outside the 64-bit range to floating point, which can merge adjacent values and affect distinct counts and constant-field flags. Previews preserve the original text. Duplicate checks compare trimmed text. Time continuity uses fixed intervals in seconds, so calendar months, business days and daylight-saving adjustments fall outside its scope.
+Numeric statistics use double precision. Columns that fail the precision check, including adjacent integers above the exact float range, use text statistics. Previews preserve original text. Duplicate checks compare trimmed text. Time continuity uses fixed intervals in seconds.
+
+## Process and version data
+
+Open **数据预处理**. Choose an operation and field, add steps in order and run **运行预览**. Compare the first ten rows on each side and the full-table counts. Select a step to edit its parameters, or use **撤销末步** to remove the last added step. Re-run the preview after edits.
+
+The workbench supports missing values, deduplication, outlier flags, clipping and deletion, column management, type conversion, numeric, category and time filters, scaling and categorical encoding. **处理配置** saves a reusable sequence locally. **保存为派生数据集** creates a new dataset with its own CSV, parent, source, UTC timestamp, ordered parameters, changes and SHA-256 digests. Use **导出当前 CSV** to export the selected version. Back up the entire data directory, including SQLite and all CSVs.
+
+Open **Python 处理脚本** after preview and download `process.py`. With the backend dependencies installed, run `python process.py input.csv output.csv` using the exact parent CSV and a new output path. The script verifies both hashes. Explicit type annotations are stored in DataLens metadata because CSV has no schema.
+
+Statistical transformations fit the current table. Split data before predictive studies and fit only on training observations. Backward filling and interpolation use future rows. Process one ordered, equally spaced series at a time for interpolation.
 
 ## CSV format and storage
 
@@ -56,7 +66,7 @@ Use a comma-separated UTF-8 file with an optional BOM. Include a header with uni
 
 The backend stores unchanged upload bytes in `backend/data/uploads/` and metadata and statistics in `backend/data/datasets.sqlite3`. To choose a different location, set `$env:DATALENS_DATA_DIR` to an absolute path outside the repository before launching the backend. Back up both the database and the uploads directory together while the backend is stopped.
 
-V0.2 runs as a single-user, loopback-only application. See the [architecture document](docs/ARCHITECTURE.md) for parsing rules, statistical definitions, API examples and capacity limits.
+V0.3 runs as a single-user, loopback-only application. See the [architecture document](docs/ARCHITECTURE.md) for parsing rules, statistical definitions, API examples and capacity limits. Run `.\.venv\Scripts\python.exe benchmark.py` in `backend/` on Windows to reproduce the bounded 420,000-row experiment in temporary storage.
 
 ## Tests and build
 

@@ -1,4 +1,4 @@
-# DataLens V0.2 架构与 API
+# DataLens V0.3 架构与 API
 
 ## 模块
 
@@ -7,17 +7,19 @@
 | `frontend/src/App.vue` | 数据集切换、工作区导航、分页表格、字段类型与描述性统计视图。 |
 | `frontend/src/components/` | Element Plus 上传对话框和使用 ECharts 绘制的缺失值图。 |
 | `frontend/src/quality/` | 质量分析视图、图表、筛选与排序、参数变更后的请求管理、方法说明与 Python 示例。 |
+| `frontend/src/processing/` | 流水线编辑、参数与方法、预览变化、历史、配置与脚本下载。 |
 | `frontend/src/api.ts` | 同源 API 客户端和 TypeScript 响应类型。 |
 | `backend/app/main.py` | FastAPI 应用、流式上传大小检查以及 API 路由。 |
 | `backend/app/csv_analysis.py` | CSV 校验、完整列的类型推断和统计计算。 |
 | `backend/app/quality.py` | 概览、缺失值聚合、重复检测、数值异常检测和字段质量指标。 |
 | `backend/app/time_quality.py` | 时间解析、分组、重复时间与固定频率缺口分析。 |
-| `backend/app/store.py` | SQLite 元数据、统计快照、原始文件持久化及预览分页。 |
+| `backend/app/store.py` | SQLite 数据集摘要、同源版本记录、配置、CSV 持久化和预览分页。 |
+| `backend/app/preprocess.py`、`processing.py`、`script.py` | 严格的步骤参数、预览校验、变换算法和独立脚本打包。 |
 | `backend/tests/`、`frontend/src/**/*.test.ts` | 算法、持久化、API、前端格式化、请求与质量分析测试。 |
 
 Vue 通过 Vite 的 `/api` 代理访问 FastAPI。后端先限制上传请求体大小，再使用 Python `csv` 校验记录并保留单元格文本，用 Pandas 和 NumPy 计算列统计。校验和统计完成后，后端以服务端生成的 ID 写入原件并在 SQLite 记录统计快照。写入或数据库提交失败时清理对应的上传文件。
 
-数据集概要和描述性统计读取 SQLite 快照。预览和质量分析通过 `DatasetStore.read_data` 按 ID 读取原始 CSV。内置示例在启动时从文件解析。质量分析函数只接收解析后的记录及参数，不写入原件或数据库。V0.1 的数据目录和表结构可继续使用，旧版描述性统计快照不会自动重算。
+数据集概要和描述性统计读取 SQLite 快照。预览和质量分析通过 `DatasetStore.read_data` 按 ID 读取 CSV。内置示例在启动时读取字节，每次变换单独解析。旧版 `datasets` 表可继续使用。缺少 SHA-256 的旧摘要在读取时用原件重新计算，以修正历史精度问题，原记录保留。旧文件首次读取之前的完整性无法追溯。
 
 ## CSV 与统计口径
 
@@ -26,7 +28,7 @@ Vue 通过 Vite 的 `/api` 代理访问 FastAPI。后端先限制上传请求体
 - 使用每列所有非缺失项，按布尔、数值、ISO 日期时间、文本的顺序识别。布尔值支持不区分大小写的 `true` 和 `false`。数值支持整数、小数和科学计数法，带前导零的值如 `001` 按文本处理。整列均空时标记为空列。
 - 所有字段统计有效值、缺失值和唯一值。布尔值按规范化后的值去重，数值按解析后的值去重，其他类型按去除首尾空白后的文本去重。非数值字段展示最高频值及频数，频数并列时展示其中一个。
 - 数值字段额外统计均值、样本标准差（`ddof=1`）、最小值、Q1、中位数、Q3 和最大值。四分位数使用线性插值。样本不足或结果无法用有限浮点数表示时，相关统计值为 `null`。聚合值使用双精度浮点表示，超大整数或高精度十进制测量值应以预览中的原文字面值为准。
-- 数值列使用 `pd.to_numeric(errors="coerce")` 解析。超过有符号或无符号 64 位整数范围的数值可能转为浮点数，相邻的大整数可能变成同一解析值，影响唯一值数、常量判定及数值统计。对这类高精度标识或测量值，需要独立的精确数值工具核验。原始文本与按字段文本比较的重复检测不受此转换影响，Python 示例使用相同解析参数。
+- V0.3 在 `astype(float)` 前逐值检查有限性及十进制值与浮点最短表示的往返一致性。对绝对值 ≥ 2⁵³ 的整数字面量及数量级至 10¹⁹ 的大数额外验证二进制精确性和绝对值 < 2⁶⁴。整列有任一值失败时使用文本统计，唯一值和常量按去首尾空白的文本判定，跳过浮点聚合和异常检测。预处理的数值拟合和强制数值转换遇到精度风险时报错，数值条件筛选使用 Decimal。可接受的浮点测量及统计结果仍有双精度舍入误差，界面显示另有格式化舍入。
 
 ## HTTP API
 
@@ -126,8 +128,50 @@ Vue 通过 Vite 的 `/api` 代理访问 FastAPI。后端先限制上传请求体
 
 每个分组另含 `group`（未分组为 `null`，空分组为 `""`）、最早与最晚有效时间 `start` 和 `end`（无有效时间为 `null`），以及按时间排序的前 20 个缺失区间 `gaps`。区间以 UTC 返回首个和末个缺失点的时间 `start`、`end`，`length` 为包含两端的缺失点数。
 
+## 数据预处理与版本接口
+
+`POST /api/datasets/{id}/preview` 使用 JSON。`steps` 是 1–32 个按顺序执行的操作，每个操作的 `op` 决定允许的参数。字段按上一步输出选择。除 `deduplicate` 使用 `fields` 外均需 `field`。字符串默认最多 4,096 字符。示例采用八行样本。
+
+```json
+{
+  "steps": [
+    {"op":"missing","field":"value","method":"median"},
+    {"op":"deduplicate","fields":[]}
+  ]
+}
+```
+
+响应的 `before` 与 `after` 各含 `columns`、`rows`，按各自顺序取前 10 条。删除行后相同显示位置可能对应不同样本。`changes` 为有序步骤记录，包含 `step`、`affected` 和处理前后 `before`、`after` 三项全表计数 `rows`、`columns`、`missing`。涉及行数按填充、删除、异常命中、编码或缩放的有效记录计，字段操作按涉及整列的记录数计。`preview_hash` 绑定父 ID、输入 SHA-256、规范化步骤和结果字节。`script` 为完整 Python 文本。预览仅在内存中执行。
+
+| `op` | 参数与计算规则 |
+| --- | --- |
+| `missing` | `method` 取 `delete` 删除本列缺失行，`constant` 用非空 `value`，`mean` 用 Σxᵢ/n，`median` 取排序中点、偶数取两中项均值，`mode` 取最高频文本、并列取先出现者。拟合仅用有效值，全缺失时统计填充报错。 |
+| `missing` 顺序方法 | `forward`、`backward` 复制最近前项或后项的有效文本。`linear` 按当前行号计算 xᵢ = xₐ + (xᵦ − xₐ)(i − a)/(b − a)，a、b 是两侧最近有效行。没有所需邻居时保留缺失。按当前行序处理全表，不自动排序、分组或外推。 |
+| `deduplicate` | `fields` 为空或省略时比较整行，组合字段须互异。沿用质量分析的文本比较，每组留最早一条。 |
+| `outliers` | `method` 为 `iqr` 或 `zscore`，`threshold` 为 (0, 10⁶]，沿用质量分析的严格越界和总体标准差。`action` 为 `mark` 追加 `{field}_outlier` 布尔列（缺失留空）、`delete` 删除越界行、`clip` 截至最近边界。边界舍入后无法区分时阻止截断。 |
+| `drop`、`rename`、`move` | 删除后至少留一列。新 `name` 最多 128 字符且唯一。`position` 从 1 开始，其他字段相对顺序保留。 |
+| `convert` | `target` 为 `text`、`number`、`integer`、`boolean`、`datetime`。保留缺失。文本保留原文。整数禁止截去小数。布尔接受 0、1、true、false。ISO 日期或时间转 UTC，最多 6 位小数秒，非法值报告当前步骤与记录序号。显式类型存于摘要 `types`，后续变换重算受影响列。 |
+| `filter` | `kind` 为 `number`、`category` 或 `time`，`value` 使用字符串。`comparison` 为 `eq/ne/lt/le/gt/ge`，类别仅支持前两项且区分大小写。无时区按 UTC。排除该列缺失，非法值中止。 |
+| `scale` | `method` 为 `zscore` 时 z = (x − μ)/σ，σ² = Σ(xᵢ − μ)²/n。`minmax` 为 (x − min)/(max − min)。只用有效值，保留缺失。零分母、全缺失或缩放合并不同数值时阻止执行。 |
+| `encode` | `method` 为 `onehot` 时用 `{field}=类别` 指示列替换原列，缺失行各列为空。`ordinal` 按 `order` 顺序编码为 0…K−1。两者默认按去首尾空白的有效文本 Unicode 顺序，显式 `order` 需列全且互异。类别最多 128 个，每项最多 256 字符，历史记录实际顺序。展开前检查维度与列名冲突。 |
+
+统计填充、缩放与编码分别通过 `fit_fill`、`fit_scale` 和 `fit_categories` 估计参数。当前仅在各步输入表上拟合。复用配置会重新拟合。预测分析须先划分数据并在训练集独立拟合，后向填充与插值可能泄漏未来信息。当前版本提供拟合函数接口，训练集管理属于后续范围。
+
+| 路径 | 约定 |
+| --- | --- |
+| `POST /api/datasets/{id}/versions` | 在相同 `steps` 外传入 `filename`（以 `.csv` 结尾，最长 255 字符）和 `preview_hash`。从父版本重新执行并校验，成功返回 201 和新摘要。每次正式保存独立创建版本，包括相同内容。 |
+| `GET /api/datasets/{id}/versions` | 同一根来源的所有派生版本，按写入顺序倒序。包含 `source_id`、`parent_id`、`id`、`parent_filename`、`filename`、UTC `created_at`、`changes`、`input_sha256` 和 `output_sha256`。 |
+| `GET /api/datasets/{id}/csv` | 校验后以附件返回选中版本的字节。原件逐字节导出，派生结果为 UTF-8、逗号分隔、CRLF。CSV 本身不保存类型元数据。 |
+| `GET /api/recipes`、`POST /api/recipes` | 查询或新建本地命名配置。请求和响应项为 `name`（1–80 字符）与 `steps`，创建返回 201。保存检查结构，执行时结合当前字段和数据校验。 |
+
+SQLite 启动时按需增加 `versions`、`recipes`。新版本用随机 ID 排他创建 CSV，数据集摘要与历史在同一数据库事务提交。写入或提交异常时清理此次创建的文件。空结果、无效步骤或参数返回 422，文件超限返回 413，过期预览、文件摘要不符及配置重名返回 409。旧版数据集无原始上传摘要，校验基于本次读取时的原件。
+
+脚本复用 CSV 解析、质量异常计算及处理引擎的源码，步骤按 Python 字面量嵌入。用 `python process.py input.csv output.csv` 执行，输入为本次预览的父版本。脚本校验输入与结果 SHA-256，输出以独占方式新建。多代版本可以从各自父版本复现。
+
 ## 运行约束
 
-V0.2 面向单用户本机使用。应用依赖回环地址及本地文件权限，后端与前端默认分别监听 `127.0.0.1:8000` 和 `127.0.0.1:5173`。如 Uvicorn 改用 `--port 8172`，请在启动 Vite 开发或预览服务前设置 `$env:DATALENS_API_PORT = '8172'`。默认数据目录 `backend/data/` 由 Git 忽略。
+V0.3 面向单用户本机使用。应用依赖回环地址及本地文件权限，后端与前端默认分别监听 `127.0.0.1:8000` 和 `127.0.0.1:5173`。如 Uvicorn 改用 `--port 8172`，请在启动 Vite 开发或预览服务前设置 `$env:DATALENS_API_PORT = '8172'`。默认数据目录 `backend/data/` 由 Git 忽略。
+
+`create_app` 的 `max_upload_bytes`、`max_rows`、`max_cells` 供隔离容量验证覆盖。`benchmark.py` 使用 48 MiB、450,000 行、8,500,000 单元格和 128 列，默认入口沿用 10 MiB、100,000 行、500,000 单元格和 128 列。派生 CSV 受同一组限制。测量方法和结果见[验收记录](VERIFICATION.md)。
 
 上传在内存中校验并计算统计。预览与质量分析每次请求都解析有大小上限的上传原件。时间分析只对实际观察到的时刻去重、排序并计算网格索引差，无须创建完整时间轴。大数据集或并发访问的吞吐取决于本机资源。SQLite 快照与原件分开保存，备份时需要包含二者。
