@@ -38,7 +38,10 @@ export interface DatasetSummary extends DatasetItem {
 }
 
 export type Step =
-  | { op: 'missing'; field: string; method: 'delete' | 'constant' | 'mean' | 'median' | 'mode'; value: string }
+  | { op: 'missing'; field: string; method: 'delete' | 'constant' | 'mean' | 'median' | 'mode' |
+      'forward' | 'backward' | 'linear'; value: string }
+  | { op: 'scale'; field: string; method: 'zscore' | 'minmax' }
+  | { op: 'encode'; field: string; method: 'onehot' | 'ordinal'; order: string[] }
   | { op: 'deduplicate'; fields: string[] }
   | ({ op: 'outliers'; action: 'mark' | 'delete' | 'clip' } & OutlierRequest)
   | { op: 'drop'; field: string }
@@ -52,11 +55,13 @@ interface Counts { rows: number; columns: number; missing: number }
 interface Change { step: Step; before: Counts; after: Counts; affected: number }
 interface Sample { columns: string[]; rows: string[][] }
 export interface ProcessingPreview {
+  script: string
   before: Sample
   after: Sample
   changes: Change[]
   preview_hash: string
 }
+export interface Recipe { name: string; steps: Step[] }
 
 export interface VersionRecord {
   id: string
@@ -198,6 +203,8 @@ function qualityRequest<T>(id: string, analysis: string, body: object, signal?: 
 }
 
 export const api = {
+  recipes: () => request<Recipe[]>('/recipes'),
+  saveRecipe: (recipe: Recipe) => post<Recipe>('/recipes', recipe),
   process: (id: string, steps: Step[]) => post<ProcessingPreview>(`/datasets/${encodeURIComponent(id)}/preview`, { steps }),
   save: (id: string, steps: Step[], filename: string, preview_hash: string) =>
     post<DatasetSummary>(`/datasets/${encodeURIComponent(id)}/versions`, { steps, filename, preview_hash }),

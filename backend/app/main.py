@@ -2,6 +2,7 @@ import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated
+from urllib.parse import quote
 
 from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
@@ -11,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .csv_analysis import MAX_CELLS, MAX_ROWS, DatasetError
-from .preprocess import Plan, Save, process
+from .preprocess import Plan, Recipe, Save, process
 from .quality import (
     DuplicateReport, DuplicateRequest, OutlierReport, OutlierRequest, QualityReport,
     analyze_duplicates, analyze_outliers, quality_report,
@@ -31,7 +32,7 @@ def create_app(data_dir: Path | None = None, max_upload_bytes: int = MAX_UPLOAD_
         application.state.datasets = DatasetStore(resolved_dir, max_rows, max_cells)
         yield
 
-    application = FastAPI(title="DataLens", version="0.2.0", lifespan=lifespan)
+    application = FastAPI(title="DataLens", version="0.3.0", lifespan=lifespan)
     application.add_middleware(
         TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]", "testserver"]
     )
@@ -59,6 +60,14 @@ def create_app(data_dir: Path | None = None, max_upload_bytes: int = MAX_UPLOAD_
     @application.get("/api/datasets")
     def datasets(request: Request) -> list[DatasetItem]:
         return request.app.state.datasets.list()
+
+    @application.get("/api/recipes")
+    def recipes(request: Request) -> list[Recipe]:
+        return request.app.state.datasets.recipes()
+
+    @application.post("/api/recipes", status_code=201)
+    def save_recipe(request: Request, recipe: Recipe) -> Recipe:
+        return request.app.state.datasets.add_recipe(recipe.name.strip(), [s.model_dump() for s in recipe.steps])
 
     @application.post(
         "/api/datasets",
@@ -126,7 +135,7 @@ def create_app(data_dir: Path | None = None, max_upload_bytes: int = MAX_UPLOAD_
         store = request.app.state.datasets
         summary = store.get(dataset_id)
         return Response(store.read_bytes(summary), media_type="text/csv", headers={
-            "Content-Disposition": f'attachment; filename="{summary.id}.csv"',
+            "Content-Disposition": f"attachment; filename=\"{summary.id}.csv\"; filename*=UTF-8''{quote(summary.filename, safe='')}",
             "X-Content-Type-Options": "nosniff",
         })
 

@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from hashlib import sha256
 from contextlib import closing
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .csv_analysis import MAX_CELLS, MAX_ROWS, ColumnStats, CsvData, DatasetError, FieldType, describe_columns, parse_csv
 
@@ -29,7 +29,7 @@ class DatasetSummary(DatasetItem):
     missing_cells: int
     columns: list[ColumnStats]
     sha256: str = ""
-    types: dict[str, FieldType] = {}
+    types: dict[str, FieldType] = Field(default_factory=dict)
     source_id: str | None = None
     parent_id: str | None = None
 
@@ -85,6 +85,12 @@ class DatasetStore:
                     id TEXT PRIMARY KEY REFERENCES datasets(id),
                     source_id TEXT NOT NULL,
                     record TEXT NOT NULL
+                )
+            """)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS recipes (
+                    name TEXT PRIMARY KEY,
+                    steps TEXT NOT NULL
                 )
             """)
         self.raw_sample = SAMPLE_FILE.read_bytes()
@@ -164,6 +170,19 @@ class DatasetStore:
                 "SELECT record FROM versions WHERE source_id = ? ORDER BY rowid DESC", (source_id,)
             )
             return [json.loads(row[0]) for row in rows]
+
+    def add_recipe(self, name: str, steps: list[dict]) -> dict:
+        try:
+            with closing(sqlite3.connect(self.database)) as connection, connection:
+                connection.execute("INSERT INTO recipes VALUES (?, ?)", (name, json.dumps(steps)))
+        except sqlite3.IntegrityError as exc:
+            raise DatasetError("duplicate_name", "配置名称已存在，请使用其他名称。", 409) from exc
+        return {"name": name, "steps": steps}
+
+    def recipes(self) -> list[dict]:
+        with closing(sqlite3.connect(self.database)) as connection:
+            rows = connection.execute("SELECT name, steps FROM recipes ORDER BY rowid DESC")
+            return [{"name": name, "steps": json.loads(steps)} for name, steps in rows]
 
     def read_bytes(self, summary: DatasetSummary) -> bytes:
         if summary.id == SAMPLE_ID:

@@ -1,7 +1,10 @@
 """Synthetic CSV observations, including values beyond the exact float range."""
 
 import hashlib
+import json
 import sqlite3
+import subprocess
+import sys
 
 import pytest
 from fastapi.testclient import TestClient
@@ -143,3 +146,139 @@ def test_version_insert_failure_rolls_back(tmp_path):
         assert client.post(base + "/versions", json=body).status_code == 500
         assert len(client.get("/api/datasets").json()) == 2
         assert len(list((tmp_path / "uploads").iterdir())) == 1
+
+
+@pytest.mark.parametrize("method,expected", [
+    ("forward", ["", "2", "2", "2", "8", "8"]),
+    ("backward", ["2", "2", "8", "8", "8", ""]),
+    ("linear", ["", "2", "4.0", "6.0", "8", ""]),
+])
+def test_ordered_fill_leaves_unbounded_ends(method, expected):
+    data = transform(dict(op="missing", field="x", method=method), b'x\n""\n2\n""\n""\n8\n""')
+    assert [row[0] for row in data.rows] == expected
+
+
+@pytest.mark.parametrize("method,expected", [
+    ("zscore", ["-1.0", "", "1.0"]), ("minmax", ["0.0", "", "1.0"]),
+])
+def test_scale_uses_valid_population(method, expected):
+    step = dict(op="scale", method=method, field="x")
+    assert [row[0] for row in transform(step, b'x\n1\n""\n3').rows] == expected
+    with pytest.raises(DatasetError, match="常量"):
+        transform(step, b"x\n0.1\n0.1")
+
+
+def test_encoding_order_missing_collisions_and_limits():
+    raw = b'x\nA\nB\n""'
+    params = dict(op="encode", field="x", order=["B", "A"])
+    ordinal = transform(dict(params, method="ordinal"), raw)
+    assert ordinal.rows == [["1"], ["0"], [""]]
+    step = dict(params, method="onehot")
+    hot = transform(step, raw)
+    assert hot.columns == ["x=B", "x=A"] and hot.rows == [["0", "1"], ["1", "0"], ["", ""]]
+    with pytest.raises(DatasetError, match="唯一"):
+        transform(step, b"x,x=A\nA,1\nB,2")
+    with pytest.raises(DatasetError, match="顺序"):
+        transform(dict(step, order=["A", "A"]), raw)
+    with pytest.raises(DatasetError, match="上限"):
+        run(parse_csv(raw), [step], 4, 1024)
+
+
+def test_recipe_restart_replay_and_parameter_changes(tmp_path):
+    steps = [dict(op="rename", field="x", name="n"), dict(op="missing", field="n", method="constant", value="9")]
+    recipe = dict(name="清洗", steps=steps)
+    with TestClient(create_app(tmp_path)) as client:
+        assert client.post("/api/recipes", json=recipe).status_code == 201
+        assert client.post("/api/recipes", json=recipe).status_code == 409
+    with TestClient(create_app(tmp_path)) as client:
+        base = upload(client)
+        stored = client.get("/api/recipes").json()[0]
+        assert stored == recipe
+        preview = client.post(base + "/preview", json=dict(steps=stored["steps"])).json()
+        assert preview["after"]["rows"][3][2] == "9"
+        assert client.post(base + "/preview", json=dict(steps=steps[:1])).json()["after"]["rows"][3][2] == ""
+        steps[1]["value"] = "7"
+        child = save(client, base, steps)
+        assert client.get(child + "/rows").json()["rows"][3][2] == "7"
+        assert client.get(base + "/csv").content == RAW
+        assert client.post(base + "/preview", json=dict(steps=steps[1:])).status_code == 422
+
+
+@pytest.mark.parametrize("steps", [
+    [dict(op="deduplicate", fields=[]), dict(op="missing", field="x", method="linear"),
+     dict(op="scale", field="x", method="zscore"), dict(op="encode", method="onehot", field="site")],
+    [dict(op="outliers", field="x", method="iqr", threshold=1.5, action="clip"),
+     dict(op="missing", field="x", method="median"), dict(op="convert", field="time", target="datetime"),
+     dict(op="filter", field="x", kind="number", comparison="ge", value="1")],
+    [dict(op="missing", field="x", method="constant", value="'); raise RuntimeError() #\n汉字"),
+     dict(op="rename", field="x", name='x"\\\n#'), dict(op="move", field="time", position=1)],
+])
+def test_downloaded_script_matches_csv_in_separate_process(tmp_path, steps):
+    with TestClient(create_app(tmp_path)) as client:
+        base = upload(client)
+        preview = client.post(base + "/preview", json=dict(steps=steps)).json()
+        child = save(client, base, steps)
+        (tmp_path / "process.py").write_text(preview["script"], encoding="utf-8")
+        (tmp_path / "input.csv").write_bytes(RAW)
+        cmd = [sys.executable, "-I", "process.py", "input.csv", "output.csv"]
+        subprocess.run(cmd, cwd=tmp_path, check=True, capture_output=True)
+        assert (tmp_path / "output.csv").read_bytes() == client.get(child + "/csv").content
+        assert subprocess.run(cmd, cwd=tmp_path, capture_output=True).returncode != 0
+        assert (tmp_path / "input.csv").read_bytes() == RAW
+
+
+def test_old_database_recalculates_unreliable_numeric_snapshot(tmp_path):
+    raw = b"id\n18446744073709551616\n18446744073709551617\n"
+    with TestClient(create_app(tmp_path)) as client:
+        base = upload(client, raw)
+        summary = client.get(base).json()
+        for key in ("sha256", "types", "source_id", "parent_id"):
+            del summary[key]
+        summary["columns"][0].update(type="integer", unique=1)
+    with sqlite3.connect(tmp_path / "datasets.sqlite3") as db:
+        db.execute("UPDATE datasets SET summary = ?", (json.dumps(summary),))
+        db.execute("DROP TABLE versions")
+        db.execute("DROP TABLE recipes")
+    with TestClient(create_app(tmp_path)) as client:
+        column = client.get(base).json()["columns"][0]
+        assert column["type"] == "text" and column["unique"] == 2
+        assert client.get(base + "/quality").json()["constant_fields"] == 0
+        child = save(client, base, [dict(op="rename", field="id", name="identifier")])
+        assert client.get(child + "/rows").json()["rows"][1] == ["18446744073709551617"]
+        assert client.get(base + "/csv").content == raw
+
+
+def test_preview_cannot_cross_versions_and_export_retains_name(tmp_path):
+    with TestClient(create_app(tmp_path)) as client:
+        base = upload(client)
+        other = upload(client)
+        steps = [dict(op="drop", field="time")]
+        fingerprint = client.post(base + "/preview", json=dict(steps=steps)).json()["preview_hash"]
+        body = dict(steps=steps, preview_hash=fingerprint, filename="派生.csv")
+        assert client.post(other + "/versions", json=body).status_code == 409
+        child = client.post(base + "/versions", json=body).json()
+        exported = client.get("/api/datasets/" + child["id"] + "/csv")
+        assert "filename*=UTF-8''%E6%B4%BE%E7%94%9F.csv" in exported.headers["Content-Disposition"]
+
+
+def test_reject_expansion_and_unsafe_derived_numbers():
+    step = dict(op="missing", field="x", method="forward")
+    with pytest.raises(DatasetError, match="字节"):
+        run(parse_csv(b'x\nlonger\n""\n""\n""'), [step], 500, 16)
+    with pytest.raises(DatasetError, match="精度"):
+        transform(dict(step, method="mean"), b'x\n10000000000000000\n10000000000000002\n""')
+    with pytest.raises(DatasetError, match="下溢"):
+        transform(dict(step, method="mean"), b'x\n5e-324\n0\n0\n""')
+
+
+def test_reject_invalid_steps_and_protect_sample(tmp_path):
+    with TestClient(create_app(tmp_path)) as client:
+        base = "/api/datasets/sample"
+        original = client.get(base + "/csv").content
+        drop = dict(op="drop", field="species")
+        for steps in ([], [drop] * 33, [dict(drop, extra=True)], [dict(drop, op="invalid")]):
+            assert client.post(base + "/preview", json=dict(steps=steps)).status_code == 422
+        child = save(client, base, [drop])
+        assert client.get(child).json()["column_count"] == 6
+        assert client.get(base + "/csv").content == original
+        assert client.get(base + "/rows").json()["rows"][0][0] == "Adelie"

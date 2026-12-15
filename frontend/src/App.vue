@@ -200,7 +200,7 @@ onMounted(initialize)
         </div>
         <div class="sidebar-footer">
           <span class="workspace-icon"><Database :size="16" aria-hidden="true" /></span>
-          <div><strong>本地工作区</strong><span>DataLens V0.2</span></div>
+          <div><strong>本地工作区</strong><span>DataLens V0.3</span></div>
           <span v-if="connected" class="online-dot" role="img" aria-label="后端已连接"></span>
         </div>
       </aside>
@@ -238,7 +238,7 @@ onMounted(initialize)
 
           <QualityPanel v-if="summary && panel === 'quality'" :key="summary.id" :dataset="summary" />
           <ProcessingPanel v-else-if="summary && panel === 'processing'" :key="summary.id"
-            :dataset="summary" @saved="onUploaded" @select="selectDataset" />
+            :dataset="summary" :page="rows" @saved="onUploaded" @select="selectDataset" />
           <template v-else-if="summary">
             <section class="dataset-heading" aria-label="当前数据集">
               <span class="dataset-icon"><FileSpreadsheet :size="24" :stroke-width="1.85" aria-hidden="true" /></span>

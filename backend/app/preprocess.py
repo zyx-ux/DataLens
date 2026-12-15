@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .csv_analysis import MAX_COLUMNS, DatasetError
 from .processing import run
+from .script import python_script
 from .store import DatasetStore, DatasetSummary
 
 
@@ -20,7 +21,7 @@ class FieldStep(Options):
 
 class Missing(FieldStep):
     op: Literal["missing"]
-    method: Literal["delete", "constant", "mean", "median", "mode"]
+    method: Literal["delete", "constant", "mean", "median", "mode", "forward", "backward", "linear"]
     value: str = ""
 
 
@@ -62,12 +63,27 @@ class Filter(FieldStep):
     value: str
 
 
-Step = Annotated[Missing | Deduplicate | Outliers | Drop | Rename | Move | Convert | Filter,
+class Scale(FieldStep):
+    op: Literal["scale"]
+    method: Literal["zscore", "minmax"]
+
+
+class Encode(FieldStep):
+    op: Literal["encode"]
+    method: Literal["onehot", "ordinal"]
+    order: list[str] = Field(default_factory=list, max_length=MAX_COLUMNS)
+
+
+Step = Annotated[Missing | Deduplicate | Outliers | Drop | Rename | Move | Convert | Filter | Scale | Encode,
                  Field(discriminator="op")]
 
 
 class Plan(Options):
-    steps: list[Step] = Field(min_length=1, max_length=1)
+    steps: list[Step] = Field(min_length=1, max_length=32)
+
+
+class Recipe(Plan):
+    name: str = Field(min_length=1, max_length=80, pattern=r"^\S[^\x00-\x1f]*$")
 
 
 class Save(Plan):
@@ -82,10 +98,17 @@ def process(store: DatasetStore, dataset_id: str, plan: Plan, max_bytes: int) ->
     before = {"columns": data.columns.copy(), "rows": [row.copy() for row in data.rows[:10]]}
     steps = [step.model_dump() for step in plan.steps]
     raw, changes = run(data, steps, store.max_cells, max_bytes)
-    fingerprint = sha256((parent.sha256 + Plan(steps=plan.steps).model_dump_json()).encode() + raw).hexdigest()
+    digest = sha256(parent.id.encode())
+    digest.update(parent.sha256.encode())
+    digest.update(Plan(steps=plan.steps).model_dump_json().encode())
+    digest.update(raw)
+    fingerprint = digest.hexdigest()
     if isinstance(plan, Save):
         if fingerprint != plan.preview_hash:
             raise DatasetError("stale_preview", "参数或输入已变化，请重新预览。", 409)
-        return store.add(plan.filename, raw, parent=parent, types=data.types, changes=changes)
+        types = data.types
+        del data  # Release the working table before reparsing the serialized version.
+        return store.add(plan.filename, raw, parent=parent, types=types, changes=changes)
+    script = python_script(parent, steps, sha256(raw).hexdigest(), store.max_rows, store.max_cells, max_bytes)
     return {"before": before, "after": {"columns": data.columns, "rows": data.rows[:10]},
-            "changes": changes, "preview_hash": fingerprint}
+            "changes": changes, "preview_hash": fingerprint, "script": script}

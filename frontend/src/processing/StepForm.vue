@@ -1,9 +1,16 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { Step } from '../api'
 import { actions, explanation, newStep } from './steps'
 
 const props = defineProps<{ fields: string[] }>()
 const step = defineModel<Step>({ required: true })
+const order = computed({
+  get: () => step.value.op === 'encode' ? step.value.order.join('\n') : '',
+  set: (text: string) => {
+    if (step.value.op === 'encode') step.value.order = text ? text.split('\n') : []
+  },
+})
 function changeAction(event: Event) {
   const op = (event.target as HTMLSelectElement).value as Step['op']
   step.value = newStep(op, 'field' in step.value ? step.value.field : props.fields[0])
@@ -26,8 +33,19 @@ function changeAction(event: Event) {
       <option value="median">中位数填充</option><option value="mean">均值填充</option>
       <option value="mode">众数填充</option><option value="constant">常数填充</option>
       <option value="delete">删除缺失行</option>
+      <option value="forward">前向填充</option><option value="backward">后向填充</option>
+      <option value="linear">线性插值</option>
     </select>
   </label>
+  <label v-if="step.op === 'scale'">缩放方法<select v-model="step.method">
+    <option value="zscore">Z-Score 标准化</option><option value="minmax">Min-Max 归一化</option>
+  </select></label>
+  <template v-if="step.op === 'encode'">
+    <label>编码方法<select v-model="step.method">
+      <option value="onehot">One-Hot 编码</option><option value="ordinal">Ordinal 编码</option>
+    </select></label>
+    <label>类别顺序（可选）<textarea v-model="order" rows="3" placeholder="每行一个类别，留空自动排序"></textarea></label>
+  </template>
   <template v-if="step.op === 'deduplicate'">
     <p>勾选组合字段，留空按整行去重</p>
     <div class="checks">
