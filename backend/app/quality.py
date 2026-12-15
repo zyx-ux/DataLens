@@ -199,7 +199,7 @@ def analyze_outliers(data: CsvData, options: OutlierRequest) -> OutlierReport:
     _validate(data, [options.field])
     i = data.columns.index(options.field)
     column = pd.Series([row[i].strip() for row in data.rows], dtype="str")
-    kind, values = infer_type(column[column.ne("")])
+    kind, values = infer_type(column[column.ne("")], data.types.get(options.field))
     if kind not in ("integer", "number"):
         raise DatasetError("invalid_field", "请选择至少包含一个有效值的数值字段。", 422)
     stats = _numeric(values, options.method, options.threshold)
@@ -224,8 +224,8 @@ def analyze_outliers(data: CsvData, options: OutlierRequest) -> OutlierReport:
     )
 
 
-def _field_quality(name: str, column: pd.Series) -> FieldQuality:
-    kind, values = infer_type(column[column.ne("")])
+def _field_quality(name: str, column: pd.Series, declared: FieldType | None) -> FieldQuality:
+    kind, values = infer_type(column[column.ne("")], declared)
     count = len(values)
     missing = len(column) - count
     unique = int(values.nunique())
@@ -249,7 +249,7 @@ def _field_quality(name: str, column: pd.Series) -> FieldQuality:
 def quality_report(data: CsvData) -> QualityReport:
     duplicates = analyze_duplicates(data, DuplicateRequest())
     frame = pd.DataFrame(data.rows, columns=data.columns, dtype="str").apply(lambda col: col.str.strip())
-    fields = [_field_quality(name, frame[name]) for name in data.columns]
+    fields = [_field_quality(name, frame[name], data.types.get(name)) for name in data.columns]
     mask = frame.eq("").to_numpy(dtype=bool)
     missing = int(mask.sum())
     step = ceil(len(frame) / MAX_HEAT_BINS)

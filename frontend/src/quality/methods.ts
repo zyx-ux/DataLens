@@ -55,7 +55,7 @@ boolean = ${literal(o.booleanFields)}
 def valid(name):
     x = df.loc[df[name] != "", name]
     if name in numeric:
-        return pd.to_numeric(x, errors="coerce")
+        return x.astype(float)
     if name in boolean:
         return x.str.casefold()
     return x
@@ -85,7 +85,7 @@ function outliers(o: MethodOptions): Method {
   const code = numericCsv(o.filename) + `field = ${literal(o.field)}
 if not field:
     raise SystemExit("请先选择数值字段")
-x = pd.to_numeric(df.loc[df[field] != "", field], errors="coerce")
+x = df.loc[df[field] != "", field].astype(float)
 y, scale = scaled(x)
 q1, median, q3 = np.quantile(y, [0.25, 0.5, 0.75]).tolist()
 threshold = ${threshold}

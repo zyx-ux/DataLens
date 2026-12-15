@@ -6,11 +6,12 @@ from typing import Annotated
 from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from .csv_analysis import DatasetError
+from .csv_analysis import MAX_CELLS, MAX_ROWS, DatasetError
+from .preprocess import Plan, Save, process
 from .quality import (
     DuplicateReport, DuplicateRequest, OutlierReport, OutlierRequest, QualityReport,
     analyze_duplicates, analyze_outliers, quality_report,
@@ -22,11 +23,12 @@ MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 DEFAULT_DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 
 
-def create_app(data_dir: Path | None = None, max_upload_bytes: int = MAX_UPLOAD_BYTES) -> FastAPI:
+def create_app(data_dir: Path | None = None, max_upload_bytes: int = MAX_UPLOAD_BYTES,
+               *, max_rows: int = MAX_ROWS, max_cells: int = MAX_CELLS) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         resolved_dir = data_dir or Path(os.environ.get("DATALENS_DATA_DIR") or DEFAULT_DATA_DIR)
-        application.state.datasets = DatasetStore(resolved_dir)
+        application.state.datasets = DatasetStore(resolved_dir, max_rows, max_cells)
         yield
 
     application = FastAPI(title="DataLens", version="0.2.0", lifespan=lifespan)
@@ -100,10 +102,33 @@ def create_app(data_dir: Path | None = None, max_upload_bytes: int = MAX_UPLOAD_
     def preview(
         request: Request,
         dataset_id: str,
-        page: Annotated[int, Query(ge=1, le=100_000)] = 1,
+        page: Annotated[int, Query(ge=1)] = 1,
         page_size: Annotated[int, Query(ge=1, le=100)] = 10,
     ) -> DatasetPage:
+        if page > max_rows:
+            raise DatasetError("invalid_page", "页码超出上限。", 422)
         return request.app.state.datasets.page(dataset_id, page, page_size)
+
+    @application.post("/api/datasets/{dataset_id}/preview")
+    def process_preview(request: Request, dataset_id: str, plan: Plan) -> dict:
+        return process(request.app.state.datasets, dataset_id, plan, max_upload_bytes)
+
+    @application.post("/api/datasets/{dataset_id}/versions", status_code=201)
+    def save_version(request: Request, dataset_id: str, plan: Save) -> DatasetSummary:
+        return process(request.app.state.datasets, dataset_id, plan, max_upload_bytes)
+
+    @application.get("/api/datasets/{dataset_id}/versions")
+    def history(request: Request, dataset_id: str) -> list[dict]:
+        return request.app.state.datasets.history(dataset_id)
+
+    @application.get("/api/datasets/{dataset_id}/csv")
+    def export_csv(request: Request, dataset_id: str) -> Response:
+        store = request.app.state.datasets
+        summary = store.get(dataset_id)
+        return Response(store.read_bytes(summary), media_type="text/csv", headers={
+            "Content-Disposition": f'attachment; filename="{summary.id}.csv"',
+            "X-Content-Type-Options": "nosniff",
+        })
 
     @application.get("/api/datasets/{dataset_id}/quality")
     def quality(request: Request, dataset_id: str) -> QualityReport:

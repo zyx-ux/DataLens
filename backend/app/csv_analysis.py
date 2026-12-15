@@ -1,8 +1,9 @@
 import csv
 import io
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from typing import Literal
 
 import numpy as np
@@ -29,6 +30,7 @@ class DatasetError(Exception):
 class CsvData:
     columns: list[str]
     rows: list[list[str]]
+    types: dict[str, FieldType] = field(default_factory=dict)
 
 
 class NumericStats(BaseModel):
@@ -52,7 +54,9 @@ class ColumnStats(BaseModel):
     numeric: NumericStats | None = None
 
 
-def parse_csv(raw: bytes) -> CsvData:
+def parse_csv(raw: bytes, *, max_rows: int | None = None, max_cells: int | None = None) -> CsvData:
+    max_rows = max_rows or MAX_ROWS
+    max_cells = max_cells or MAX_CELLS
     try:
         text = raw.decode("utf-8-sig")
     except UnicodeDecodeError as exc:
@@ -69,7 +73,7 @@ def parse_csv(raw: bytes) -> CsvData:
             raise DatasetError("dataset_too_large", f"CSV 最多支持 {MAX_COLUMNS:,} 列。", 413)
 
         rows: list[list[str]] = []
-        row_limit = min(MAX_ROWS, MAX_CELLS // len(columns))
+        row_limit = min(max_rows, max_cells // len(columns))
         for row in reader:
             if not row:
                 continue
@@ -77,7 +81,7 @@ def parse_csv(raw: bytes) -> CsvData:
                 raise DatasetError("invalid_row", f"第 {reader.line_num:,} 行所处记录的字段数与表头不一致。")
             if len(rows) == row_limit:
                 raise DatasetError(
-                    "dataset_too_large", f"CSV 最多支持 {MAX_ROWS:,} 行及 {MAX_CELLS:,} 个数据单元格。", 413
+                    "dataset_too_large", f"CSV 最多支持 {max_rows:,} 行及 {max_cells:,} 个数据单元格。", 413
                 )
             rows.append(row)
     except csv.Error as exc:
@@ -98,16 +102,34 @@ def is_iso_datetime(value: str) -> bool:
     return True
 
 
-def infer_type(values: pd.Series) -> tuple[FieldType, pd.Series]:
+def safe_number(text: str) -> bool:
+    """Reject silent loss of significant digits, including adjacent large IDs."""
+    if len(text) < 16 and INTEGER.fullmatch(text):
+        return True
+    try:
+        exact = Decimal(text)
+        number = float(text)
+        if not np.isfinite(number) or Decimal(str(number)) != exact:
+            return False
+        if exact.copy_abs() >= 2**53 and (INTEGER.fullmatch(text) or exact.adjusted() <= 19):
+            return exact == Decimal.from_float(number) and exact.copy_abs() < 2**64
+        return True
+    except (InvalidOperation, ValueError, OverflowError):
+        return False
+
+
+def infer_type(values: pd.Series, declared: FieldType | None = None) -> tuple[FieldType, pd.Series]:
     if values.empty:
         return "unknown", values
+    if declared == "text":
+        return "text", values
     lowered = values.str.casefold()
     if lowered.isin(["true", "false"]).all():
         return "boolean", lowered
     if values.str.fullmatch(NUMBER).all():
-        numeric = pd.to_numeric(values, errors="coerce")
-        if np.isfinite(numeric.to_numpy(dtype=float, na_value=np.nan)).all():
-            if values.str.fullmatch(INTEGER).all():
+        if all(safe_number(text) for text in values):
+            numeric = values.astype(float)
+            if declared != "number" and values.str.fullmatch(INTEGER).all():
                 return "integer", numeric
             return "number", numeric
     if values.map(is_iso_datetime).all():
@@ -149,7 +171,7 @@ def describe_columns(data: CsvData) -> list[ColumnStats]:
     for name in data.columns:
         trimmed = frame[name].str.strip()
         present = trimmed[trimmed.ne("")]
-        kind, values = infer_type(present)
+        kind, values = infer_type(present, data.types.get(name))
         column = ColumnStats(
             name=name,
             type=kind,

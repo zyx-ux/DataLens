@@ -1,0 +1,55 @@
+.processing, .proc-results, .processing .editor, .processing .versions, .processing .proc-empty {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 14px;
+  min-width: 0;
+  font-size: .88rem;
+  overflow-wrap: anywhere;
+}
+.processing h1 { font-size: clamp(1.45rem, 2.3vw, 2rem); }
+.processing h2 { display: flex; align-items: center; gap: 7px; font-size: 1rem; }
+.processing p, .processing header span { color: var(--muted); line-height: 1.65; font-size: .83rem; }
+.processing a { margin-left: auto; text-decoration: none; }
+.proc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.proc-layout { display: grid; grid-template-columns: 294px minmax(0, 1fr); align-items: start; gap: 16px; }
+.processing .card { padding: 18px; margin: 0; }
+.processing .editor { gap: 12px; }
+.processing label { display: grid; gap: 6px; min-width: 0; font-size: .84rem; font-weight: 600; }
+.processing :is(input:not([type=checkbox]), select) {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  border: 1px solid #cddbd4;
+  border-radius: 6px;
+  padding: 6px 9px;
+  background: white;
+  font: inherit;
+  font-weight: 400;
+  color: var(--ink);
+}
+.processing .checks { max-height: 200px; overflow: auto; }
+.processing .checks label { display: flex; align-items: center; padding: 3px 0; }
+.processing .principle, .processing .risk { padding: 10px; border-radius: 7px; background: #eff7f2; }
+.processing .risk { background: #fff6e6; color: #7d5010; }
+.processing .error-message { color: #9b2930; }
+.proc-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.proc-stats strong { font-size: 1.04rem; line-height: 1.7; color: var(--accent-dark); }
+.processing .comparisons { padding: 0; overflow: hidden; }
+.comparisons :is(h2,p) { padding: 12px 16px; }
+.comparisons h2 { background: #edf6f0; color: #235b44; font-size: .9rem; }
+.comparisons .table-scroll { max-height: 218px; }
+.save-version { align-items: end; }
+.save-version label { flex: 1 1 170px; }
+.versions details { border-top: 1px solid var(--line); line-height: 1.8; }
+.versions summary { cursor: pointer; padding-top: 10px; font-weight: 600; }
+.versions details > div { margin: 10px 0; }
+@media (max-width: 940px) {
+  .proc-layout { grid-template-columns: minmax(0, 1fr); }
+  .processing a { margin-left: 0; }
+}
+@media (max-width: 550px) {
+  .processing .card { padding: 12px; }
+  .proc-stats { grid-template-columns: 1fr; gap: 5px; }
+  .proc-stats .card { display: flex; align-items: center; justify-content: space-between; }
+}

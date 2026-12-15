@@ -31,8 +31,43 @@ export interface ColumnStats {
 }
 
 export interface DatasetSummary extends DatasetItem {
+  parent_id?: string | null
+  source_id?: string | null
   missing_cells: number
   columns: ColumnStats[]
+}
+
+export type Step =
+  | { op: 'missing'; field: string; method: 'delete' | 'constant' | 'mean' | 'median' | 'mode'; value: string }
+  | { op: 'deduplicate'; fields: string[] }
+  | ({ op: 'outliers'; action: 'mark' | 'delete' | 'clip' } & OutlierRequest)
+  | { op: 'drop'; field: string }
+  | { op: 'rename'; field: string; name: string }
+  | { op: 'move'; field: string; position: number }
+  | { op: 'convert'; field: string; target: Exclude<FieldType, 'unknown'> }
+  | { op: 'filter'; field: string; kind: 'number' | 'category' | 'time'
+      comparison: 'eq' | 'ne' | 'lt' | 'le' | 'gt' | 'ge'; value: string }
+
+interface Counts { rows: number; columns: number; missing: number }
+interface Change { step: Step; before: Counts; after: Counts; affected: number }
+interface Sample { columns: string[]; rows: string[][] }
+export interface ProcessingPreview {
+  before: Sample
+  after: Sample
+  changes: Change[]
+  preview_hash: string
+}
+
+export interface VersionRecord {
+  id: string
+  filename: string
+  source_id: string
+  parent_id: string
+  parent_filename: string
+  created_at: string
+  changes: Change[]
+  input_sha256: string
+  output_sha256: string
 }
 
 export interface DatasetPage {
@@ -149,8 +184,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json()
 }
 
-function qualityRequest<T>(id: string, analysis: string, body: object, signal?: AbortSignal) {
-  return request<T>(`/datasets/${encodeURIComponent(id)}/quality/${analysis}`, {
+function post<T>(path: string, body: object, signal?: AbortSignal) {
+  return request<T>(path, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -158,7 +193,15 @@ function qualityRequest<T>(id: string, analysis: string, body: object, signal?: 
   })
 }
 
+function qualityRequest<T>(id: string, analysis: string, body: object, signal?: AbortSignal) {
+  return post<T>(`/datasets/${encodeURIComponent(id)}/quality/${analysis}`, body, signal)
+}
+
 export const api = {
+  process: (id: string, steps: Step[]) => post<ProcessingPreview>(`/datasets/${encodeURIComponent(id)}/preview`, { steps }),
+  save: (id: string, steps: Step[], filename: string, preview_hash: string) =>
+    post<DatasetSummary>(`/datasets/${encodeURIComponent(id)}/versions`, { steps, filename, preview_hash }),
+  history: (id: string) => request<VersionRecord[]>(`/datasets/${encodeURIComponent(id)}/versions`),
   config: () => request<{ max_upload_bytes: number }>('/config'),
   list: () => request<DatasetItem[]>('/datasets'),
   summary: (id: string) => request<DatasetSummary>(`/datasets/${encodeURIComponent(id)}`),

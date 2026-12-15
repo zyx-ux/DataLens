@@ -73,12 +73,12 @@ describe('quality method explanations and Python examples', () => {
     expect(code).toContain('0 < s2 <= limit')
   })
 
-  it('matches backend numeric conversion for integers beyond the uint64 range', () => {
+  it('uses the same float parser for fields accepted by the precision check', () => {
     for (const tab of ['overview', 'fields'] as const) {
-      expect(getMethod(tab, options).code).toContain('pd.to_numeric(x, errors="coerce")')
+      expect(getMethod(tab, options).code).toContain('x.astype(float)')
     }
     expect(getMethod('outliers', options).code)
-      .toContain('pd.to_numeric(df.loc[df[field] != "", field], errors="coerce")')
+      .toContain('df.loc[df[field] != "", field].astype(float)')
   })
 
   it('labels the example defaults when numeric inputs are temporarily invalid', () => {

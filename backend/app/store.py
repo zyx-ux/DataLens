@@ -1,5 +1,8 @@
+from __future__ import annotations
+
 import json
 import sqlite3
+from hashlib import sha256
 from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
@@ -7,7 +10,7 @@ from uuid import uuid4
 
 from pydantic import BaseModel
 
-from .csv_analysis import ColumnStats, CsvData, DatasetError, describe_columns, parse_csv
+from .csv_analysis import MAX_CELLS, MAX_ROWS, ColumnStats, CsvData, DatasetError, FieldType, describe_columns, parse_csv
 
 SAMPLE_ID = "sample"
 SAMPLE_FILE = Path(__file__).with_name("sample") / "penguins_sample.csv"
@@ -25,6 +28,10 @@ class DatasetItem(BaseModel):
 class DatasetSummary(DatasetItem):
     missing_cells: int
     columns: list[ColumnStats]
+    sha256: str = ""
+    types: dict[str, FieldType] = {}
+    source_id: str | None = None
+    parent_id: str | None = None
 
 
 class DatasetPage(BaseModel):
@@ -35,13 +42,15 @@ class DatasetPage(BaseModel):
 
 
 def build_summary(
-    dataset_id: str, filename: str, size: int, data: CsvData, uploaded_at: datetime | None
+    dataset_id: str, filename: str, raw: bytes, data: CsvData, uploaded_at: datetime | None
 ) -> DatasetSummary:
     columns = describe_columns(data)
     return DatasetSummary(
         id=dataset_id,
         filename=filename,
-        size_bytes=size,
+        size_bytes=len(raw),
+        sha256=sha256(raw).hexdigest(),
+        types=data.types,
         row_count=len(data.rows),
         column_count=len(columns),
         missing_cells=sum(column.missing for column in columns),
@@ -51,7 +60,9 @@ def build_summary(
 
 
 class DatasetStore:
-    def __init__(self, data_dir: Path):
+    def __init__(self, data_dir: Path, max_rows: int = MAX_ROWS, max_cells: int = MAX_CELLS):
+        self.max_rows = max_rows
+        self.max_cells = max_cells
         self.database = data_dir / "datasets.sqlite3"
         self.uploads = data_dir / "uploads"
         self.uploads.mkdir(parents=True, exist_ok=True)
@@ -69,14 +80,29 @@ class DatasetStore:
                 )
                 """
             )
-        raw_sample = SAMPLE_FILE.read_bytes()
-        self.sample_data = parse_csv(raw_sample)
-        self.sample = build_summary(SAMPLE_ID, SAMPLE_FILE.name, len(raw_sample), self.sample_data, None)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS versions (
+                    id TEXT PRIMARY KEY REFERENCES datasets(id),
+                    source_id TEXT NOT NULL,
+                    record TEXT NOT NULL
+                )
+            """)
+        self.raw_sample = SAMPLE_FILE.read_bytes()
+        self.sample = build_summary(SAMPLE_ID, SAMPLE_FILE.name, self.raw_sample, parse_csv(self.raw_sample), None)
 
-    def add(self, filename: str, raw: bytes) -> DatasetSummary:
+    def parse(self, raw: bytes) -> CsvData:
+        return parse_csv(raw, max_rows=self.max_rows, max_cells=self.max_cells)
+
+    def add(self, filename: str, raw: bytes, *, parent: DatasetSummary | None = None,
+            types: dict[str, FieldType] | None = None, changes: list[dict] | None = None) -> DatasetSummary:
         dataset_id = uuid4().hex
         uploaded_at = datetime.now(UTC)
-        summary = build_summary(dataset_id, filename, len(raw), parse_csv(raw), uploaded_at)
+        data = self.parse(raw)
+        data.types = types or {}
+        summary = build_summary(dataset_id, filename, raw, data, uploaded_at)
+        if parent:
+            summary.source_id = parent.source_id or parent.id
+            summary.parent_id = parent.id
         path = self.uploads / f"{dataset_id}.csv"
         output = path.open("xb")
         try:
@@ -90,6 +116,15 @@ class DatasetStore:
                         uploaded_at.isoformat(), summary.model_dump_json(),
                     ),
                 )
+                if parent:
+                    record = {
+                        "id": dataset_id, "filename": filename, "source_id": summary.source_id,
+                        "parent_id": parent.id, "parent_filename": parent.filename,
+                        "created_at": uploaded_at.isoformat(), "changes": changes,
+                        "input_sha256": parent.sha256, "output_sha256": summary.sha256,
+                    }
+                    connection.execute("INSERT INTO versions VALUES (?, ?, ?)",
+                                       (dataset_id, summary.source_id, json.dumps(record)))
         except Exception:
             path.unlink(missing_ok=True)
             raise
@@ -115,18 +150,38 @@ class DatasetStore:
             ).fetchone()
         if row is None:
             raise DatasetError("dataset_not_found", "找不到此数据集。", 404)
-        return DatasetSummary.model_validate(json.loads(row[0]))
+        summary = DatasetSummary.model_validate_json(row[0])
+        if not summary.sha256:
+            # Recompute legacy float-based summaries without modifying the original database row.
+            raw = self.read_bytes(summary)
+            return build_summary(summary.id, summary.filename, raw, self.parse(raw), summary.uploaded_at)
+        return summary
 
-    def read_data(self, dataset_id: str) -> CsvData:
-        """Resolve an existing dataset before reading the unchanged CSV."""
-        if dataset_id == SAMPLE_ID:
-            return self.sample_data
-        summary = self.get(dataset_id)
+    def history(self, dataset_id: str) -> list[dict]:
+        source_id = self.get(dataset_id).source_id or dataset_id
+        with closing(sqlite3.connect(self.database)) as connection:
+            rows = connection.execute(
+                "SELECT record FROM versions WHERE source_id = ? ORDER BY rowid DESC", (source_id,)
+            )
+            return [json.loads(row[0]) for row in rows]
+
+    def read_bytes(self, summary: DatasetSummary) -> bytes:
+        if summary.id == SAMPLE_ID:
+            return self.raw_sample
         try:
             raw = (self.uploads / f"{summary.id}.csv").read_bytes()
         except OSError as exc:
             raise DatasetError("file_unavailable", "无法读取此数据集的本地文件。", 500) from exc
-        return parse_csv(raw)
+        if summary.sha256 and sha256(raw).hexdigest() != summary.sha256:
+            raise DatasetError("checksum_mismatch", "文件校验失败，请核对本地备份。", 409)
+        return raw
+
+    def read_data(self, dataset_id: str) -> CsvData:
+        """Resolve an existing dataset before reading the unchanged CSV."""
+        summary = self.get(dataset_id)
+        data = self.parse(self.read_bytes(summary))
+        data.types = summary.types.copy()
+        return data
 
     def page(self, dataset_id: str, page: int, page_size: int) -> DatasetPage:
         data = self.read_data(dataset_id)

@@ -3,7 +3,7 @@ import { ElConfigProvider, ElPagination } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 import {
   AlertCircle, BarChart3, ChartNoAxesColumnIncreasing, ChevronDown, ChevronRight, Columns3,
-  Database, FileSpreadsheet, HardDrive, Layers3, Menu, Plus, Rows3, ShieldCheck, Table2, Upload,
+  Database, FileSpreadsheet, HardDrive, Layers3, Menu, Plus, Rows3, ShieldCheck, SlidersHorizontal, Table2, Upload,
 } from '@lucide/vue'
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { api, type DatasetItem, type DatasetPage, type DatasetSummary } from './api'
@@ -12,7 +12,8 @@ import { fieldLabels, formatBytes, formatNumber, missingRate } from './format'
 
 const MissingChart = defineAsyncComponent(() => import('./components/MissingChart.vue'))
 const QualityPanel = defineAsyncComponent(() => import('./quality/QualityPanel.vue'))
-type Panel = 'preview' | 'statistics' | 'quality'
+const ProcessingPanel = defineAsyncComponent(() => import('./processing/ProcessingPanel.vue'))
+type Panel = 'preview' | 'statistics' | 'quality' | 'processing'
 const datasets = ref<DatasetItem[]>([])
 const activeId = ref('')
 const summary = ref<DatasetSummary>()
@@ -76,7 +77,7 @@ async function selectDataset(id: string, knownSummary?: DatasetSummary) {
   activeId.value = id
   sidebarOpen.value = false
   page.value = 1
-  if (panel.value !== 'quality') panel.value = 'preview'
+  if (panel.value !== 'quality' && panel.value !== 'processing') panel.value = 'preview'
   rows.value = undefined
   summary.value = undefined
   workspaceError.value = ''
@@ -167,6 +168,10 @@ onMounted(initialize)
               :aria-current="panel === 'quality' ? 'page' : undefined" @click="setPanel('quality')">
               <ShieldCheck :size="17" aria-hidden="true" /> <span>数据质量</span>
             </button>
+            <button type="button" class="nav-item" :class="{ active: panel === 'processing' }"
+              :aria-current="panel === 'processing' ? 'page' : undefined" @click="setPanel('processing')">
+              <SlidersHorizontal :size="17" aria-hidden="true" /> <span>数据预处理</span>
+            </button>
           </nav>
 
           <div class="dataset-group-heading">
@@ -208,7 +213,8 @@ onMounted(initialize)
               <Menu :size="21" aria-hidden="true" />
             </button>
             <Layers3 :size="17" aria-hidden="true" class="breadcrumb-icon" />
-            <span>工作区</span><ChevronRight :size="14" aria-hidden="true" /><strong>{{ panel === 'quality' ? '数据质量' : '数据分析' }}</strong>
+            <span>工作区</span><ChevronRight :size="14" aria-hidden="true" />
+            <strong>{{ panel === 'quality' ? '数据质量' : panel === 'processing' ? '数据预处理' : '数据分析' }}</strong>
           </div>
           <button type="button" class="primary-button" :disabled="initializing" @click="uploadOpen = true">
             <Upload :size="16" aria-hidden="true" /> 上传 CSV
@@ -216,7 +222,7 @@ onMounted(initialize)
         </header>
 
         <main class="content">
-          <section v-if="panel !== 'quality'" class="intro">
+          <section v-if="panel === 'statistics' || panel === 'preview'" class="intro">
             <h1>数据分析工作台</h1>
             <p>预览、理解并探索你的科研数据。</p>
           </section>
@@ -231,6 +237,8 @@ onMounted(initialize)
           </div>
 
           <QualityPanel v-if="summary && panel === 'quality'" :key="summary.id" :dataset="summary" />
+          <ProcessingPanel v-else-if="summary && panel === 'processing'" :key="summary.id"
+            :dataset="summary" @saved="onUploaded" @select="selectDataset" />
           <template v-else-if="summary">
             <section class="dataset-heading" aria-label="当前数据集">
               <span class="dataset-icon"><FileSpreadsheet :size="24" :stroke-width="1.85" aria-hidden="true" /></span>
@@ -320,7 +328,7 @@ onMounted(initialize)
                 </div>
 
                 <div v-else class="stats-view">
-                  <p class="stats-note">去除首尾空白后为空即缺失。唯一值数和最高频值均排除缺失值。数值统计使用有效观测，标准差为样本标准差（分母 n − 1），Q1、中位数和 Q3 分别为第 25、50、75 百分位数，采用线性插值。无法计算时显示“—”。</p>
+                  <p class="stats-note">去除首尾空白后为空即缺失。唯一值数和最高频值均排除缺失值。数值统计使用双精度，可能损失有效位的列按文本处理。标准差为样本标准差（分母 n − 1），分位数采用线性插值。无法计算时显示“—”。</p>
                   <div v-if="numericColumns.length" class="stat-section">
                     <h3>数值字段</h3>
                     <div class="table-scroll" tabindex="0" role="region" aria-label="数值字段描述性统计">
