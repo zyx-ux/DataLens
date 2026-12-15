@@ -1,0 +1,5 @@
+# Keep sample SHA-256 values stable across Windows and Linux checkouts.
+*.csv text eol=lf
+*.cmd text eol=crlf
+*.png binary
+*.jpg binary

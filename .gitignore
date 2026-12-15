@@ -2,6 +2,13 @@
 /backend/data/
 /data/
 /output/
+*.csv
+!backend/app/sample/penguins_sample.csv
+!docs/examples/quality_example.csv
+*.xlsx
+*.xls
+*.parquet
+*.sqlite-*
 *.sqlite
 *.sqlite3
 *.sqlite3-*
