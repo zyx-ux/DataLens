@@ -27,6 +27,13 @@ Windows、Python 3.12.16、pip 26.3、pytest 9.0.3、Node.js 24.21.0、npm 11.19
 
 基线 `git log --all` 共 6 个提交，`main` 与两个标签可达 99 个文件内容对象、68 个历史路径。复查作者、提交者、标签作者、提交说明、历史路径及对象内容。常用凭据、邮箱、个人标识、数据库与个人目录特征扫描未在发布历史中发现用户数据或密钥。两份 CSV 为项目合成样本。历史中文 README 曾使用盘符路径举例。当前运行路径由项目位置或启动配置决定。额外检查发现本机对象库存在历史引用范围外的私人文件痕迹。只发布已审查引用，禁止直接分享工作目录或 `.git`。模式检查存在漏检可能。Git 提示部分工作副本 LF 将转为 CRLF，两个 CSV 已固定 LF。
 
+### 发布副本复核
+
+- `git config --get-regexp '^user\.(name|email)$'` 无结果。准备阶段的本地提交仅在各次 `git commit` 命令中用 `-c user.name=Codex -c user.email=codex@localhost` 沿用仓库原有自动化署名。个人、仓库及全局身份配置均保持原状。负责人在正式发布前核实署名。
+- 对 `ce3edd3` 执行 `git clone --no-local --no-tags --single-branch --branch main` 时，副本无标签引用，但 `git fsck --full --no-reflogs --unreachable` 列出两个旧的附注标签对象。比对对象列表，仅多出这两个已核实标签对象。
+- 改用[发布手册](RELEASE.md)中的 `git bundle create` 单独打包 `refs/heads/main`，验证并克隆。副本 `HEAD` 一致，90 个跟踪文件，8 个提交、42 个树、129 个文件内容对象。`git cat-file --batch-all-objects` 所列对象与 `git rev-list --objects main` 完全相符。无额外对象，无私人文件痕迹。三张截图及八行样例与源文件 SHA-256 一致。两种克隆均在本机临时目录执行。
+- 在上述 bundle 副本新建虚拟环境，直接 `pip install -r requirements-lock.txt` 后 `pip check` 通过，`python -m pytest -q` 通过 111 项（11.89 秒）。`npm.cmd ci` 安装 102 个包，仍提示 esbuild 安装脚本，`npm.cmd test` 通过 45 项，`npm.cmd run build` 通过类型检查并构建 4,412 个模块。测试后 Git 工作区干净。更新本记录和发布手册后，原仓库 79 处 Markdown 相对链接、锚点或图片引用均能解析。
+
 ## 0.3.0 本地验收 · 2026-12-15
 
 Windows、Python 3.12.16、pytest 9.0.3、Pandas 3.0.1、NumPy 2.4.2、Node.js 24.21.0、npm 11.19.0、Vitest 4.1.12、Vite 7.3.8。基线 `main` 与 `v0.2.0` 均指向 `68e9832`，起始工作区干净。所有测试数据来自人工生成记录或仓库合成样本。

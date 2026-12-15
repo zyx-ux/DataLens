@@ -45,23 +45,34 @@ git fsck --full --no-reflogs --unreachable
 
 ### 2. 制作干净的待发布副本
 
-从 `main` 通过 Git 传输复制提交，避开工作区运行数据、本地额外引用和不可达对象。原仓库保留本地归档标签。在新副本中操作，`origin` 初始指向本机源仓库。
+仅将 `refs/heads/main` 及其完整历史写入临时 Git bundle，避开工作区运行数据、本地额外引用和不可达对象。原仓库保留本地归档标签。在新副本中操作，`origin` 初始指向本机 bundle 文件。保留同一个 PowerShell 窗口以便后面使用这些路径变量。
 
 ```powershell
-$candidate = Join-Path ([IO.Path]::GetTempPath()) ('DataLens-' + [guid]::NewGuid().ToString())
+$sourceRepo = git rev-parse --show-toplevel
+$trial = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('DataLens-' + [guid]::NewGuid().ToString()))
+$bundle = Join-Path $trial.FullName 'main.bundle'
+$candidate = Join-Path $trial.FullName 'DataLens'
 $expected = git rev-parse main
-git clone --no-local --no-tags --single-branch --branch main . $candidate
+git bundle create $bundle refs/heads/main
+if ($LASTEXITCODE) { throw 'Bundle creation failed' }
+git bundle verify $bundle
+if ($LASTEXITCODE) { throw 'Bundle verification failed' }
+git clone --no-tags --single-branch --branch main $bundle $candidate
 if ($LASTEXITCODE) { throw 'Clone failed' }
 Set-Location -LiteralPath $candidate
 if ((git rev-parse HEAD) -ne $expected) { throw 'Unexpected commit' }
 git fsck --full --no-reflogs --unreachable
+if ($LASTEXITCODE) { throw 'fsck failed' }
+$allObjects = @(git cat-file --batch-all-objects --batch-check='%(objectname)')
+$mainObjects = @(git rev-list --objects --no-object-names main)
+if (Compare-Object $mainObjects $allObjects) { throw 'Unexpected objects' }
 git rev-list --objects main
 git ls-files -- '*.csv' '*.sqlite*' '*.db' '*.env' 'output/*' 'backend/data/*'
 git status --short --branch
 git var GIT_COMMITTER_IDENT
 ```
 
-应仅看到两份已核对的合成 CSV，工作区干净。仓库级身份设置只作用于对应副本。负责人在新副本中核实用于附注标签的身份。只用独立副本内的已审查引用发布。
+确认 `bundle verify` 只列出 `refs/heads/main`，`fsck` 未报告异常，`ls-files` 的筛选结果仅包含两份已核对的合成 CSV，工作区干净。仓库级身份设置只作用于对应副本。负责人在新副本中核实用于附注标签的身份。只用独立副本内的已审查引用发布。
 
 ### 3. 在候选提交验收
 
@@ -118,7 +129,7 @@ git show --no-patch $releaseTag
 git push --dry-run github "refs/tags/$releaseTag"
 ```
 
-核对后执行 `git push github "refs/tags/$releaseTag"`。确认标签工作流通过。需要将新标签存回原仓库时，在原仓库执行 `git fetch --no-tags $candidate "refs/tags/${releaseTag}:refs/tags/${releaseTag}"`。历史标签按负责人选择单独审查和发布。避免全量镜像、批量推送标签或上传整个本机目录。
+核对后执行 `git push github "refs/tags/$releaseTag"`。确认标签工作流通过。需要将新标签存回原仓库时，先确认原仓库没有同名标签，再执行 `git -C $sourceRepo fetch --no-tags $candidate "refs/tags/${releaseTag}:refs/tags/${releaseTag}"`。历史标签按负责人选择单独审查和发布。避免全量镜像、批量推送标签或上传整个本机目录。
 
 在 **Releases → Draft a new release** 选定已验证的分发标签，复制草稿正文并补充实际许可证及验证结果。确认归属、分支保护、Actions 日志和截图可公开，按负责人选择设置 Public，启用私密漏洞报告并核查 `SECURITY.md`。检查 Issue 表单、PR 模板、README 图片和链接后发布 Release。最后从公开页重新克隆并下载标签源码包，核对 LICENSE、启动脚本、依赖锁与演示流程，记录公开地址和最终提交。
 
