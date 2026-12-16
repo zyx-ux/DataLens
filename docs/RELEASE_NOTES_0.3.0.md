@@ -31,6 +31,8 @@ missing cells. Use the exact parent CSV for Python replay.
   management, type conversion, filtering, scaling, and categorical encoding.
 - Preview-before-save workflow with parent/child version history, SHA-256
   digests, local recipes, and a standalone Python script.
+- Python replay summaries preserve characters supported by the output encoding
+  and escape other characters. CSV output remains UTF-8.
 - Synthetic penguin data and an eight-row quality example for first-run checks.
 
 ## Important limitations
@@ -46,6 +48,6 @@ missing cells. Use the exact parent CSV for Python replay.
 
 ## Verification
 
-The release review passed 111 backend tests, 45 frontend tests, and the
+The local release review passed 114 backend tests, 45 frontend tests, and the
 production frontend build on Windows with Python 3.12.16 and Node.js 24.21.0.
 See `docs/VERIFICATION.md` in the source archive for the precise test scope.

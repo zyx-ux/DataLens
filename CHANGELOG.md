@@ -7,6 +7,7 @@
 - 新增 Windows 启动脚本、Python 3.12 依赖锁、本地 Compose 方案、构建上下文白名单及 Windows 测试与容器检查工作流。
 - 补充中英文使用说明、三张合成样本实机截图、贡献与安全指南、Issue 和 PR 模板及发布草稿。
 - 为 DataLens 自有内容加入 [MIT 许可证](LICENSE)，同步双语 README，并保留截图图标的[第三方版权声明](THIRD_PARTY_NOTICES.md)。
+- 修复独立 Python 脚本在 Windows cp1252 等输出环境中打印中文摘要时异常退出的问题。添加 UTF-8、cp1252 和 GBK 回归，核对导出 CSV 字节和高精度数值文本。
 - 增强本地数据忽略规则，固定仓库合成 CSV 换行。记录[本轮复测](docs/VERIFICATION.md)和[发布步骤](docs/RELEASE.md)。
 
 ## 0.3.0 · 2026-12-15

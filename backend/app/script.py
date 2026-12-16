@@ -31,6 +31,7 @@ python process.py input.csv output.csv
 后向填充和线性插值会使用未来信息。
 """
 import argparse
+import sys
 from hashlib import sha256
 from pathlib import Path
 
@@ -56,7 +57,10 @@ def main():
         raise SystemExit("结果校验失败，请核对运行环境")
     with args.destination.open("xb") as target:
         target.write(output)
-    print(changes)
+    # Escape only characters the output stream cannot represent.
+    encoding = getattr(sys.stdout, "encoding", None) or "utf-8"
+    summary = str(changes).encode(encoding, errors="backslashreplace").decode(encoding)
+    print(summary)
     print("SHA-256", OUTPUT_SHA256)
 
 

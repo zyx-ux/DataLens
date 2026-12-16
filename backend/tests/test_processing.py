@@ -227,6 +227,39 @@ def test_downloaded_script_matches_csv_in_separate_process(tmp_path, steps):
         assert (tmp_path / "input.csv").read_bytes() == RAW
 
 
+@pytest.mark.parametrize("encoding,displayed_value", [
+    ("utf-8", "汉字"),
+    ("cp1252", r"\u6c49\u5b57"),
+    ("gbk", "汉字"),
+])
+def test_downloaded_script_respects_stdout_encoding(tmp_path, encoding, displayed_value):
+    raw = b"value,reading\r\n,1.2345678901234567\r\nok,18446744073709551617\r\n"
+    steps = [dict(op="missing", field="value", method="constant", value="汉字")]
+    with TestClient(create_app(tmp_path / "data")) as client:
+        base = upload(client, raw)
+        preview = client.post(base + "/preview", json=dict(steps=steps)).json()
+        child = save(client, base, steps)
+        exported = client.get(child + "/csv").content
+
+    (tmp_path / "process.py").write_text(preview["script"], encoding="utf-8")
+    (tmp_path / "input.csv").write_bytes(raw)
+    # Configure only the child stream so the test is independent of the host locale.
+    launcher = (
+        "import runpy, sys\n"
+        "sys.stdout.reconfigure(encoding=sys.argv[1], errors='strict')\n"
+        "sys.argv = sys.argv[2:]\n"
+        "runpy.run_path(sys.argv[0], run_name='__main__')\n"
+    )
+    command = [sys.executable, "-I", "-c", launcher, encoding, "process.py", "input.csv", "output.csv"]
+    result = subprocess.run(command, cwd=tmp_path, capture_output=True)
+    assert result.returncode == 0, result.stderr.decode("ascii", errors="backslashreplace")
+    assert displayed_value in result.stdout.decode(encoding)
+    assert b"SHA-256 " + hashlib.sha256(exported).hexdigest().encode("ascii") in result.stdout
+    assert (tmp_path / "output.csv").read_bytes() == exported
+    assert exported == "value,reading\r\n汉字,1.2345678901234567\r\nok,18446744073709551617\r\n".encode("utf-8")
+    assert (tmp_path / "input.csv").read_bytes() == raw
+
+
 def test_old_database_recalculates_unreliable_numeric_snapshot(tmp_path):
     raw = b"id\n18446744073709551616\n18446744073709551617\n"
     with TestClient(create_app(tmp_path)) as client:

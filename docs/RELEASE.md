@@ -2,7 +2,7 @@
 
 2026-12-16 · 功能基线 `v0.3.0`（`d2f112b`）· 本地准备阶段
 
-维护者 `zyx-ux` 已确认项目自有代码、合成样本及截图内容的发布授权。DataLens 采用 [MIT 许可证](../LICENSE)，截图中的 Lucide 与 Feather 图标沿用[上游声明](../THIRD_PARTY_NOTICES.md)。先在 `zyx-ux/DataLens` 私有空仓库验收待发布提交，通过托管 CI、Docker 和人工检查后再公开。
+维护者 `zyx-ux` 已确认项目自有代码、合成样本及截图内容的发布授权。DataLens 采用 [MIT 许可证](../LICENSE)，截图中的 Lucide 与 Feather 图标沿用[上游声明](../THIRD_PARTY_NOTICES.md)。首个候选提交已导入 `zyx-ux/DataLens` 私有仓库，通过托管 CI、Docker 和人工检查后再公开。
 
 ## 审查结论
 
@@ -14,7 +14,7 @@
 | 大表 | 默认 10 MiB、100,000 行、128 列、500,000 数据单元格。42 万行验证使用显式扩容，进程峰值 720.2 MiB。逐项限制和配置示例见[架构](ARCHITECTURE.md#容量配置)。 |
 | 安装与安全 | Windows 新环境 26 个 Python 包与锁一致，前端使用 `npm ci`。两项依赖审计报告 0 个已知漏洞。Python 分发包哈希、基础镜像摘要尚未锁定。服务仅供可信单用户本地运行。 |
 | 版本与隐私 | 历史自动化提交及两个归档标签使用 `Codex <codex@localhost>`。维护者已配置项目级身份，发布文档提交使用该身份。对象库中的本地额外引用和不可达对象通过下文的独立副本传输方案排除。 |
-| 交付范围 | `main` 有启动脚本、Docker、CI、模板、双语文档及截图。旧标签源码包只含归档当时的文件。此次改动限发布工程与文档，应用功能版本沿用 0.3.0。 |
+| 交付范围 | `main` 有启动脚本、Docker、CI、模板、双语文档、截图及独立 Python 脚本的摘要编码修复。旧标签源码包只含归档当时的文件。 |
 
 测试环境、散列、警告、代理超限连接重置及待验证项详见[实测记录](VERIFICATION.md)。[发布说明草稿](RELEASE_NOTES_0.3.0.md)适用于加入最终许可证和发布配套后的源码。
 
@@ -112,7 +112,9 @@ if ($LASTEXITCODE -or $remoteRefs.Count) { throw 'Expected an empty, accessible 
 git push --dry-run --no-follow-tags github refs/heads/main:refs/heads/main
 ```
 
-确认 URL、空远端及预演结果正确。获得发布授权后，由负责人执行 `git push --no-follow-tags github refs/heads/main:refs/heads/main`。在 GitHub 的 Actions 页核对 Windows `test` 和 Ubuntu `containers` 两项都通过。若修复问题产生新提交，同步回原仓库、重新检查差异和全部相关测试，以通过验收的最终提交为准。
+确认 URL、首次导入时的空远端及预演结果正确。获得发布授权后执行 `git push --no-follow-tags github refs/heads/main:refs/heads/main`。在 GitHub 的 Actions 页核对 Windows `test` 和 Ubuntu `containers` 两项都通过。
+
+后续修复在原始开发仓库提交并复测，再从该仓库的 `main` 生成新的独立 bundle 与干净副本。推送前核对私有仓库仍指向上次验收的提交，并确认该提交是本地候选提交的祖先。预演显示为快进后推送 `main`，记录新提交的两项 CI 结果。
 
 ### 5. 创建分发标签并公开
 
