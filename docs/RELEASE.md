@@ -1,8 +1,8 @@
 # DataLens 首次 GitHub 发布准备报告与操作手册
 
-2026-12-15 · 功能基线 `v0.3.0`（`d2f112b`）· 本地准备阶段
+2026-12-16 · 功能基线 `v0.3.0`（`d2f112b`）· 本地准备阶段
 
-Windows 安装、样例工作流和统计复核通过。公开授权仍需负责人决定。推荐先在私有空仓库验收待发布提交，确认授权、隐私及运行结果后再切换可见性。下列 GitHub 操作供负责人执行。
+维护者 `zyx-ux` 已确认项目自有代码、合成样本及截图内容的发布授权。DataLens 采用 [MIT 许可证](../LICENSE)，截图中的 Lucide 与 Feather 图标沿用[上游声明](../THIRD_PARTY_NOTICES.md)。先在 `zyx-ux/DataLens` 私有空仓库验收待发布提交，通过托管 CI、Docker 和人工检查后再公开。
 
 ## 审查结论
 
@@ -13,35 +13,32 @@ Windows 安装、样例工作流和统计复核通过。公开授权仍需负责
 | 顺序风险 | 时间质量检查在组内排序。前向、后向、线性插值沿用整表行序。先拆组、按时刻排序、处理重复和不等间隔，再逐组运行。样例直接插值会把 B 站数据用于 A 站。 |
 | 大表 | 默认 10 MiB、100,000 行、128 列、500,000 数据单元格。42 万行验证使用显式扩容，进程峰值 720.2 MiB。逐项限制和配置示例见[架构](ARCHITECTURE.md#容量配置)。 |
 | 安装与安全 | Windows 新环境 26 个 Python 包与锁一致，前端使用 `npm ci`。两项依赖审计报告 0 个已知漏洞。Python 分发包哈希、基础镜像摘要尚未锁定。服务仅供可信单用户本地运行。 |
-| 版本与隐私 | 基线 6 个提交和 2 个标签均使用 `Codex <codex@localhost>`。当前 Git 缺省个人身份待设置。发布历史的路径和常见特征检查通过。对象库中另有不可达私人文件痕迹，采用下文的独立副本传输。 |
+| 版本与隐私 | 历史自动化提交及两个归档标签使用 `Codex <codex@localhost>`。维护者已配置项目级身份，发布文档提交使用该身份。对象库中的本地额外引用和不可达对象通过下文的独立副本传输方案排除。 |
 | 交付范围 | `main` 有启动脚本、Docker、CI、模板、双语文档及截图。旧标签源码包只含归档当时的文件。此次改动限发布工程与文档，应用功能版本沿用 0.3.0。 |
 
 测试环境、散列、警告、代理超限连接重置及待验证项详见[实测记录](VERIFICATION.md)。[发布说明草稿](RELEASE_NOTES_0.3.0.md)适用于加入最终许可证和发布配套后的源码。
 
 ## 负责人决策
 
-1. 确认代码、样本与截图的授权主体。评估 MIT、Apache-2.0、BSD-3-Clause，确定版权声明、第三方声明和贡献条件。选定后在根目录加入正式 `LICENSE`，同步两份 README、候选说明与草稿。[候选说明](../LICENSE_CANDIDATES.md)
-2. 确认历史自动化署名可公开。决定未来个人提交展示名及 GitHub 已验证邮箱或账户设置中提供的 noreply 地址。新配置影响后续提交。
-3. 确定 GitHub 归属账号或组织、可见性、漏洞私报渠道和负责响应的人。若私报按钮不可用，在 `SECURITY.md` 写入经批准的联系方式。
-4. 决定发布引用。建议为包含授权和工程配套的验收提交使用独立分发标签，例如 `v0.3.0+github.1`。如需修改应用功能代码，按补丁版本流程更新版本号、日志和验收后另建 `v0.3.1`。`v0.3.0` 永久对应原归档。
+1. 初始仓库使用个人账号 `zyx-ux`，名称 `DataLens`，可见性为 Private。公开前确认漏洞私报渠道和负责人。若私报按钮不可用，在 `SECURITY.md` 写入经批准的联系方式。
+2. 本地保留 `v0.2.0` 和 `v0.3.0` 归档标签。目标环境验收后，由负责人选择独立分发标签。包含授权和工程配套的示例名称为 `v0.3.0+github.1`。如需修改应用功能代码，按补丁版本流程更新版本号、日志和验收后另建 `v0.3.1`。
 
 ## 首发步骤
 
 ### 1. 核查本地状态与身份
 
-在项目根目录运行 PowerShell。身份检查失败时，由负责人自行在本仓库设置 `user.name` 和 `user.email`，再检查。确保终端输出中的邮箱适合公开。
+在项目根目录运行 PowerShell。身份检查失败时，由负责人用 `git config --local user.name` 和 `git config --local user.email` 在当前仓库设置实际值。可使用 GitHub **Settings → Emails** 中的 noreply 地址。确认署名和邮箱适合出现在发布历史中。
 
 ```powershell
 git status --short --branch
 git remote -v
-git log --all --format="%h %an <%ae> %cn <%ce> %s"
+git log main --format="%h %an <%ae> %cn <%ce> %s"
 git for-each-ref refs/tags --format="%(refname:short) %(objectname) %(taggeremail)"
 git var GIT_AUTHOR_IDENT
 git var GIT_COMMITTER_IDENT
-git fsck --full --no-reflogs --unreachable
 ```
 
-按实际文件逐个暂存授权与相关说明，运行 `git diff --cached --check`、`git diff --cached`，检查敏感信息和许可证正文后本地提交。复查 `git status`、`git ls-files` 和 `git log --all --name-status`。若发现敏感信息进入拟发布历史，暂停外发，对真实密钥先撤销或轮换，由负责人决定历史处置。
+按实际文件逐个暂存授权与相关说明，运行 `git diff --cached --check`、`git diff --cached`，检查敏感信息和许可证正文后本地提交。对拟发布的 `main` 复查最终树和可达历史中的路径、内容及提交元数据。若发现敏感信息，暂停外发，对真实密钥先撤销或轮换，由负责人决定历史处置。
 
 ### 2. 制作干净的待发布副本
 
@@ -57,22 +54,26 @@ git bundle create $bundle refs/heads/main
 if ($LASTEXITCODE) { throw 'Bundle creation failed' }
 git bundle verify $bundle
 if ($LASTEXITCODE) { throw 'Bundle verification failed' }
+$heads = @(git bundle list-heads $bundle)
+if ($LASTEXITCODE -or $heads.Count -ne 1 -or $heads[0] -ne "$expected refs/heads/main") {
+    throw 'Unexpected bundle references'
+}
 git clone --no-tags --single-branch --branch main $bundle $candidate
 if ($LASTEXITCODE) { throw 'Clone failed' }
 Set-Location -LiteralPath $candidate
 if ((git rev-parse HEAD) -ne $expected) { throw 'Unexpected commit' }
-git fsck --full --no-reflogs --unreachable
-if ($LASTEXITCODE) { throw 'fsck failed' }
+$fsck = @(git fsck --full --strict --no-reflogs --unreachable)
+if ($LASTEXITCODE -or $fsck.Count) { $fsck; throw 'fsck failed' }
 $allObjects = @(git cat-file --batch-all-objects --batch-check='%(objectname)')
+if ($LASTEXITCODE) { throw 'Object inventory failed' }
 $mainObjects = @(git rev-list --objects --no-object-names main)
-if (Compare-Object $mainObjects $allObjects) { throw 'Unexpected objects' }
+if ($LASTEXITCODE -or (Compare-Object $mainObjects $allObjects)) { throw 'Unexpected objects' }
 git rev-list --objects main
 git ls-files -- '*.csv' '*.sqlite*' '*.db' '*.env' 'output/*' 'backend/data/*'
 git status --short --branch
-git var GIT_COMMITTER_IDENT
 ```
 
-确认 `bundle verify` 只列出 `refs/heads/main`，`fsck` 未报告异常，`ls-files` 的筛选结果仅包含两份已核对的合成 CSV，工作区干净。仓库级身份设置只作用于对应副本。负责人在新副本中核实用于附注标签的身份。只用独立副本内的已审查引用发布。
+确认 `bundle verify` 只列出 `refs/heads/main`，`fsck` 未报告异常，`ls-files` 的筛选结果仅包含两份已核对的合成 CSV，工作区干净。可从同一 bundle 另建副本执行测试，以保持交付副本只含跟踪文件和 Git 元数据。最终验收记录随交付 bundle 保存在仓库外，注明提交 ID 与 bundle 的 SHA-256。仓库级身份设置只作用于对应副本，创建附注标签前需在执行操作的副本中核实身份。
 
 ### 3. 在候选提交验收
 
@@ -100,17 +101,18 @@ Docker 环境中运行 `docker compose config`、`docker compose up --build --wa
 
 ### 4. 创建空仓库并验证 CI
 
-负责人在 GitHub 新建 `DataLens`，选择预定账号，建议先设 Private，跳过自动初始化 README、`.gitignore` 和许可证。确认 Actions 有运行权限。复制 **Code** 中的 HTTPS 或 SSH 地址，使用 Git 凭据管理器或 SSH 完成身份验证。新副本中增加独立的 `github` 远端。
+负责人在 GitHub 选择 **New repository**，将 Owner 设为 `zyx-ux`，Repository name 填 `DataLens`，Visibility 选 **Private**。关闭 **Add README**，将 **Add .gitignore** 和 **Add license** 保持为 None，然后创建空仓库。确认 Actions 有运行权限。复制 **Quick Setup** 中的 HTTPS 或 SSH 地址，使用 Git 凭据管理器或 SSH 完成身份验证。在通过验收的独立发布副本中添加 `github` 远端。
 
 ```powershell
 $repoUrl = Read-Host 'GitHub clone URL'
 git remote add github $repoUrl
 git remote -v
-git ls-remote github
-git push --dry-run github refs/heads/main:refs/heads/main
+$remoteRefs = @(git ls-remote --refs github)
+if ($LASTEXITCODE -or $remoteRefs.Count) { throw 'Expected an empty, accessible repository' }
+git push --dry-run --no-follow-tags github refs/heads/main:refs/heads/main
 ```
 
-确认 URL、空远端及预演结果正确。仅由负责人执行 `git push github refs/heads/main:refs/heads/main`。在 GitHub 的 Actions 页核对 Windows `test` 和 Ubuntu `containers` 两项都通过。若修复问题产生新提交，同步回原仓库、重新检查差异和全部相关测试，以通过验收的最终提交为准。
+确认 URL、空远端及预演结果正确。获得发布授权后，由负责人执行 `git push --no-follow-tags github refs/heads/main:refs/heads/main`。在 GitHub 的 Actions 页核对 Windows `test` 和 Ubuntu `containers` 两项都通过。若修复问题产生新提交，同步回原仓库、重新检查差异和全部相关测试，以通过验收的最终提交为准。
 
 ### 5. 创建分发标签并公开
 

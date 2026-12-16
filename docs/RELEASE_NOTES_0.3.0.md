@@ -1,7 +1,8 @@
 # DataLens V0.3 · Reproducible CSV preprocessing
 
 <!-- Maintainer: use the final distribution tag described in RELEASE.md.
-Confirm LICENSE and verification results in that exact tree before publishing.
+Confirm LICENSE, THIRD_PARTY_NOTICES.md and verification results in that exact
+tree before publishing. Update the verification summary for the tagged commit.
 Copy the body below into the GitHub release editor. -->
 
 DataLens v0.3 is a local, single-user CSV data analysis workbench for research
@@ -40,7 +41,8 @@ missing cells. Use the exact parent CSV for Python replay.
 - Time continuity uses fixed-second intervals. Preprocessing interpolation and
   directional filling follow current row order, do not sort by a time field,
   and do not infer groups; future-row leakage is possible.
-- See `LICENSE` in the distribution for the applicable terms.
+- DataLens is available under the MIT License. See `LICENSE` and
+  `THIRD_PARTY_NOTICES.md` in the distribution.
 
 ## Verification
 

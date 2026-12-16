@@ -12,7 +12,9 @@ DataLens is a local CSV workbench for research and teaching. Inspect a dataset, 
 | Data quality | Investigate duplicates, potential outliers, field variation and gaps by group. |
 | Preprocessing | Compare before and after, reuse recipes and trace each version to its parent with SHA-256 digests. |
 
-The launcher, lock file and Docker instructions below apply to `main` after the `v0.3.0` archive. License selection is pending. [License candidates](LICENSE_CANDIDATES.md)
+The launcher, lock file and Docker instructions below apply to `main` after the `v0.3.0` archive.
+
+DataLens is available under the [MIT License](LICENSE). Third-party materials retain their own license terms. See [Third-party notices](THIRD_PARTY_NOTICES.md) for the icons used in the documentation screenshots.
 
 ## Quick start
 

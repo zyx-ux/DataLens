@@ -1,5 +1,11 @@
 # DataLens 验收记录
 
+## 首发授权准备 · 2026-12-16
+
+- 在 `44e5e38` 的独立 bundle 副本复测。Windows、Python 3.12.16、Node.js 24.21.0、npm 11.19.0。锁定安装、`pip check`、后端 111 项测试、前端 45 项测试及生产构建通过。npm 审计报告 0 个已知漏洞，安装仍提示 esbuild 安装脚本未列入 `allowScripts`。
+- 预检 bundle 只包含 `refs/heads/main`。副本的 184 个对象与 9 个提交的可达对象集合一致。复查 90 个历史路径、作者与提交者、文本内容、两份合成样本及三张截图。历史中文 README 有示例盘符路径，未发现真实上传文件或常见凭据特征。
+- 维护者 `zyx-ux` 确认项目自有内容的 MIT 发布授权。三张截图仅展示合成样本，截图中的图标保留 [Lucide 与 Feather 版权声明](../THIRD_PARTY_NOTICES.md)。首次私有导入使用含正式许可证的最终提交，交付时随 bundle 提供对应提交的复验记录。后续托管 Actions、Docker 和公开前人工检查见[发布手册](RELEASE.md)。
+
 ## 首次 GitHub 发布准备复测 · 2026-12-15
 
 Windows、Python 3.12.16、pip 26.3、pytest 9.0.3、Node.js 24.21.0、npm 11.19.0、Vitest 4.1.12、Vite 7.3.8、Git 2.55.0.windows.5。起点为干净的 `main`（`d2f112b`）。本文的临时路径用功能名称代替。发布决策与操作见[发布手册](RELEASE.md)。
