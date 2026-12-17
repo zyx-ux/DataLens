@@ -3,7 +3,7 @@
 import inspect
 from functools import cache
 
-from . import csv_analysis, processing, quality
+from . import __version__, csv_analysis, processing, quality
 from .store import DatasetSummary
 
 
@@ -23,7 +23,7 @@ def runtime_source() -> str:
 
 def python_script(parent: DatasetSummary, steps: list[dict], output_hash: str,
                   max_rows: int, max_cells: int, max_bytes: int) -> str:
-    return f'''"""DataLens V0.3 · Python 3.12
+    return f'''"""DataLens {__version__} · Python 3.12
 pip install pandas==3.0.1 numpy==2.4.2 pydantic
 python process.py input.csv output.csv
 输入为预览所用的父版本。输出路径须为新文件。

@@ -4,7 +4,7 @@ DataLens uses external frontend and Python packages installed from the package
 manifests and lock files. Those packages retain the copyright and license terms
 in their respective distributions.
 
-The screenshots in [docs/screenshots](docs/screenshots/README.md) display
+The screenshots and workflow animation in [docs/screenshots](docs/screenshots/README.md) display
 icons from [Lucide](https://lucide.dev/), including icons derived from
 [Feather](https://feathericons.com/). The following notice is from
 `@lucide/vue` 1.84.0, as recorded in the frontend lock file.

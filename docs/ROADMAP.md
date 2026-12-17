@@ -1,6 +1,6 @@
 # DataLens 路线图
 
-当前本地版本为 `v0.3.0`。详见[开发进度](PROGRESS.md)和[验收记录](VERIFICATION.md)。
+功能归档为 `v0.3.0`，当前 `main` 准备首次公开发布候选 `v0.3.1`。详见[开发进度](PROGRESS.md)和[验收记录](VERIFICATION.md)。
 
 | 阶段 | 范围 |
 | --- | --- |

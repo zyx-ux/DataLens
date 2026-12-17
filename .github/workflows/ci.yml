@@ -55,12 +55,5 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - run: docker compose up --build --wait --wait-timeout 90
-      - name: Check UI and upload through the proxy
-        run: |
-          curl --fail --retry 5 --retry-connrefused http://127.0.0.1:8080/ | grep DataLens
-          curl --fail http://127.0.0.1:8080/api/health | grep '"ok"'
-          curl --fail -H 'Content-Type: text/csv' --data-binary @docs/examples/quality_example.csv \
-            'http://127.0.0.1:8080/api/datasets?filename=quality_example.csv' | grep '"row_count":8'
-      - if: always()
-        run: docker compose down
+      - name: Verify Compose persistence across container recreation
+        run: python3 scripts/check-compose-persistence.py

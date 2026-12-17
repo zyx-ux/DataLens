@@ -1,8 +1,15 @@
 # DataLens
 
-DataLens 是面向科研和教学的本地 CSV 数据分析工作台。你可以检查实验记录、预览处理结果、保存独立的派生版本，再用 Python 复现实验。
+[![GitHub Actions CI](https://github.com/zyx-ux/DataLens/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zyx-ux/DataLens/actions/workflows/ci.yml)
+[![MIT 许可证](https://img.shields.io/badge/license-MIT-315c48)](LICENSE)
+[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](#在-windows-本地运行)
+[![Vue 3](https://img.shields.io/badge/Vue-3-2e7860?logo=vuedotjs&logoColor=white)](#技术架构与项目目录)
+[![FastAPI](https://img.shields.io/badge/FastAPI-backend-007f70?logo=fastapi&logoColor=white)](docs/ARCHITECTURE.md)
+[![Docker Compose](https://img.shields.io/badge/Docker-Compose-1868a6?logo=docker&logoColor=white)](#使用-docker-运行)
 
-[English](README.md) · [长期开发规范](AGENTS.md) · [产品说明](docs/PRODUCT.md) · [架构与 API](docs/ARCHITECTURE.md) · [路线图](docs/ROADMAP.md) · [开发进度](docs/PROGRESS.md) · [验收记录](docs/VERIFICATION.md) · [更新日志](CHANGELOG.md)
+**面向科研与教学的本地 CSV 数据分析工作台。** 检查数据质量、预览预处理步骤、保存带操作记录的派生数据集。原始文件保留，可下载独立 Python 脚本复现结果。
+
+[English](README.md) · [快速开始](#快速开始) · [数据质量](#检查数据质量) · [预处理](#预处理与版本复现) · [Docker](#使用-docker-运行) · [测试](#测试与构建)
 
 ![工作台显示内置合成企鹅数据](docs/screenshots/workbench.jpg)
 
@@ -11,8 +18,6 @@ DataLens 是面向科研和教学的本地 CSV 数据分析工作台。你可以
 | 预览与统计 | 分页核对原始单元格文本、字段类型、描述统计和缺失分布。 |
 | 数据质量 | 只读检查重复、潜在异常、字段变异性和分组时间断点。 |
 | 数据预处理 | 对照处理前后结果，复用配置，通过父版本和 SHA-256 追溯来源。 |
-
-下文的启动脚本、依赖锁和 Docker 配置适用于 `v0.3.0` 归档后的 `main`。
 
 DataLens 采用 [MIT 许可证](LICENSE)。第三方资源沿用各自的许可条款。文档截图所用图标见[第三方版权声明](THIRD_PARTY_NOTICES.md)。
 
@@ -83,6 +88,8 @@ npm.cmd run dev
 
 ## 预处理与版本复现
 
+![DataLens 合成样本演示：上传 CSV、查看质量、中位数填充、整行去重、对比预览、下载 Python 脚本。](docs/screenshots/workflow.gif)
+
 1. 打开 **数据预处理**。用八行样例选择 `value` 中位数填充（10），点击 **添加步骤**，选择 **重复值处理**，留空组合字段以整行去重。点击 **运行预览**，核对行数 8 → 7、列数 4 → 4、缺失单元格 1 → 0。两张表各显示前 10 行，统计覆盖全表。
 2. 选中步骤可改参数，**撤销末步** 移除最后追加的一步。修改后重新运行预览。展开 **处理配置** 保存有名称的流程，在其他字段兼容的数据集上可加载配置并重新拟合。
 3. 展开 **Python 处理脚本** 下载 `process.py`。在后端依赖环境执行 `python process.py input.csv output.csv`，传入预览时所用父版本的 CSV 和新的输出路径。脚本校验输入和结果的 SHA-256。终端或管道无法表示的字符在摘要中以 `\u6c49` 等形式显示，CSV 以 UTF-8 写入。
@@ -137,13 +144,17 @@ docker/            后端镜像、前端镜像和 Nginx 代理
 scripts/           Windows 一键启动脚本
 ```
 
-实验性本地容器方案可先运行 `docker compose config`，再运行 `docker compose up --build`，打开 `http://127.0.0.1:8080/`。命名卷保存 SQLite 和 CSV。执行 `docker compose down` 停止服务并保留卷。
+## 使用 Docker 运行
+
+运行 `docker compose config` 和 `docker compose up --build`，再打开 `http://127.0.0.1:8080/`。命名卷保存 SQLite 和 CSV。执行 `docker compose down` 停止服务并保留卷。
 
 容量受各项上限共同约束。例如 19 列数据默认最多 26,315 行。`DATALENS_DATA_DIR` 仅指定存储位置。Docker 代理另限 10 MiB。大文件实验可参考[容量配置](docs/ARCHITECTURE.md#容量配置)。
 
 ## 路线图、贡献与已知限制
 
-V0.1 是 CSV 工作台，V0.2 是数据质量分析，V0.3 是预处理和版本历史。V0.4 探索性可视化及后续科研分析阶段仍在规划，本版本尚未实现。详见 [`docs/ROADMAP.md`](docs/ROADMAP.md)。
+V0.1 是 CSV 工作台，V0.2 是数据质量分析，V0.3 是预处理和版本历史。V0.4 探索性可视化及后续科研分析阶段仍在规划，本版本尚未实现。参见[路线图](docs/ROADMAP.md)和[首发候选说明](docs/RELEASE_NOTES_0.3.1.md)。
+
+[产品说明](docs/PRODUCT.md) · [开发进度](docs/PROGRESS.md) · [更新日志](CHANGELOG.md)
 
 提交 Pull Request 前请阅读 [`CONTRIBUTING.md`](CONTRIBUTING.md)，报告漏洞前请阅读 [`SECURITY.md`](SECURITY.md)。V0.3 的关键限制包括本地单用户、内存处理、默认 10 MiB/100,000 行/500,000 单元格上限、固定秒数时间间隔，以及预处理插值按当前行序执行、不会自动按时间排序或推断分组。完整统计口径和限制见架构与进度文档。
 

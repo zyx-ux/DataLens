@@ -1,9 +1,7 @@
 # DataLens V0.3 · Reproducible CSV preprocessing
 
-<!-- Maintainer: use the final distribution tag described in RELEASE.md.
-Confirm LICENSE, THIRD_PARTY_NOTICES.md and verification results in that exact
-tree before publishing. Update the verification summary for the tagged commit.
-Copy the body below into the GitHub release editor. -->
+This document records the V0.3 baseline. The first public release candidate is
+documented in the [v0.3.1 release notes](RELEASE_NOTES_0.3.1.md).
 
 DataLens v0.3 is a local, single-user CSV data analysis workbench for research
 and teaching. It combines preview, descriptive statistics, read-only quality

@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
+from . import __version__
 from .csv_analysis import MAX_CELLS, MAX_ROWS, DatasetError
 from .preprocess import Plan, Recipe, Save, process
 from .quality import (
@@ -32,7 +33,7 @@ def create_app(data_dir: Path | None = None, max_upload_bytes: int = MAX_UPLOAD_
         application.state.datasets = DatasetStore(resolved_dir, max_rows, max_cells)
         yield
 
-    application = FastAPI(title="DataLens", version="0.3.0", lifespan=lifespan)
+    application = FastAPI(title="DataLens", version=__version__, lifespan=lifespan)
     application.add_middleware(
         TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]", "testserver"]
     )

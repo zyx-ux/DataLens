@@ -6,6 +6,7 @@ import {
   Database, FileSpreadsheet, HardDrive, Layers3, Menu, Plus, Rows3, ShieldCheck, SlidersHorizontal, Table2, Upload,
 } from '@lucide/vue'
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
+import { version } from '../package.json'
 import { api, type DatasetItem, type DatasetPage, type DatasetSummary } from './api'
 import UploadDialog from './components/UploadDialog.vue'
 import { fieldLabels, formatBytes, formatNumber, missingRate } from './format'
@@ -200,7 +201,7 @@ onMounted(initialize)
         </div>
         <div class="sidebar-footer">
           <span class="workspace-icon"><Database :size="16" aria-hidden="true" /></span>
-          <div><strong>本地工作区</strong><span>DataLens V0.3</span></div>
+          <div><strong>本地工作区</strong><span>DataLens v{{ version }}</span></div>
           <span v-if="connected" class="online-dot" role="img" aria-label="后端已连接"></span>
         </div>
       </aside>

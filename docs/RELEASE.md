@@ -1,6 +1,6 @@
 # DataLens 首次 GitHub 发布准备报告与操作手册
 
-2026-12-16 · 功能基线 `v0.3.0`（`d2f112b`）· 本地准备阶段
+2026-12-17 · 首次公开发布候选 `v0.3.1` · 私有仓库验收阶段
 
 维护者 `zyx-ux` 已确认项目自有代码、合成样本及截图内容的发布授权。DataLens 采用 [MIT 许可证](../LICENSE)，截图中的 Lucide 与 Feather 图标沿用[上游声明](../THIRD_PARTY_NOTICES.md)。首个候选提交已导入 `zyx-ux/DataLens` 私有仓库，通过托管 CI、Docker 和人工检查后再公开。
 
@@ -16,12 +16,12 @@
 | 版本与隐私 | 历史自动化提交及两个归档标签使用 `Codex <codex@localhost>`。维护者已配置项目级身份，发布文档提交使用该身份。对象库中的本地额外引用和不可达对象通过下文的独立副本传输方案排除。 |
 | 交付范围 | `main` 有启动脚本、Docker、CI、模板、双语文档、截图及独立 Python 脚本的摘要编码修复。旧标签源码包只含归档当时的文件。 |
 
-测试环境、散列、警告、代理超限连接重置及待验证项详见[实测记录](VERIFICATION.md)。[发布说明草稿](RELEASE_NOTES_0.3.0.md)适用于加入最终许可证和发布配套后的源码。
+测试环境、散列、警告、代理超限连接重置及待验证项详见[实测记录](VERIFICATION.md)。[v0.3.1 双语发布说明](RELEASE_NOTES_0.3.1.md)适用于首次公开发布候选。
 
 ## 负责人决策
 
 1. 初始仓库使用个人账号 `zyx-ux`，名称 `DataLens`，可见性为 Private。公开前确认漏洞私报渠道和负责人。若私报按钮不可用，在 `SECURITY.md` 写入经批准的联系方式。
-2. 本地保留 `v0.2.0` 和 `v0.3.0` 归档标签。目标环境验收后，由负责人选择独立分发标签。包含授权和工程配套的示例名称为 `v0.3.0+github.1`。如需修改应用功能代码，按补丁版本流程更新版本号、日志和验收后另建 `v0.3.1`。
+2. 本地保留 `v0.2.0` 和 `v0.3.0` 归档标签。首次公开发布候选为 `v0.3.1`。目标环境验收完成后，由负责人决定何时创建分发标签和 Release。
 
 ## 首发步骤
 
@@ -97,7 +97,7 @@ $env:DATALENS_DATA_DIR = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid()
 
 用独立工具环境执行 `pip-audit -r backend/requirements-lock.txt --no-deps --disable-pip`。浏览器核对工作台、质量概览和[两步处理](PRODUCT.md#数据预处理与数据版本管理)，保存派生、导出 CSV、下载脚本。传入相同父文件和新输出路径运行脚本，比较 `Get-FileHash` 的 SHA-256。停止后重启，核对原件及派生历史。
 
-Docker 环境中运行 `docker compose config`、`docker compose up --build --wait`。检查 `http://127.0.0.1:8080/` 与 `/api/health`，通过页面上传八行样本。执行 `docker compose down` 再 `docker compose up --wait`，确认样本仍可读。结束时执行 `docker compose down`。保留命名卷。发布前复核依赖和基础镜像风险、记录实际测试结果。
+在端口 8080 空闲的 Docker Compose 环境中，从仓库根目录运行 `python3 scripts/check-compose-persistence.py`。脚本创建唯一项目和命名卷，通过回环代理上传八行样本、执行中位数填充与整行去重，保存并记录原件与派生 CSV 的 SHA-256。关闭和移除容器后保留卷，再启动并核对两份文件、摘要与同源历史。GitHub Actions 的 `containers` 任务运行同一脚本。发布前复核依赖和基础镜像风险并记录实际结果。
 
 ### 4. 创建空仓库并验证 CI
 
@@ -121,13 +121,13 @@ git push --dry-run --no-follow-tags github refs/heads/main:refs/heads/main
 确认 `git rev-parse HEAD` 与 `git ls-remote github refs/heads/main`、通过 CI 的提交一致。检查本地与远端标签列表。下例仅在负责人确定采用该名称且两处均无同名标签后执行。
 
 ```powershell
-$releaseTag = 'v0.3.0+github.1'
+$releaseTag = 'v0.3.1'
 git tag --list $releaseTag
 git ls-remote --tags github "refs/tags/$releaseTag"
 ```
 
 ```powershell
-git tag -a $releaseTag -m 'DataLens V0.3 GitHub distribution' HEAD
+git tag -a $releaseTag -m 'DataLens v0.3.1' HEAD
 if ($LASTEXITCODE) { throw 'Tag creation failed' }
 git show --no-patch $releaseTag
 git push --dry-run github "refs/tags/$releaseTag"
@@ -136,5 +136,12 @@ git push --dry-run github "refs/tags/$releaseTag"
 核对后执行 `git push github "refs/tags/$releaseTag"`。确认标签工作流通过。需要将新标签存回原仓库时，先确认原仓库没有同名标签，再执行 `git -C $sourceRepo fetch --no-tags $candidate "refs/tags/${releaseTag}:refs/tags/${releaseTag}"`。历史标签按负责人选择单独审查和发布。避免全量镜像、批量推送标签或上传整个本机目录。
 
 在 **Releases → Draft a new release** 选定已验证的分发标签，复制草稿正文并补充实际许可证及验证结果。确认归属、分支保护、Actions 日志和截图可公开，按负责人选择设置 Public，启用私密漏洞报告并核查 `SECURITY.md`。检查 Issue 表单、PR 模板、README 图片和链接后发布 Release。最后从公开页重新克隆并下载标签源码包，核对 LICENSE、启动脚本、依赖锁与演示流程，记录公开地址和最终提交。
+
+### 维护者公开前确认
+
+- [ ] 在 GitHub 的两个 README 中检查语言导航、截图、功能演示、徽章和手机端可读性。动态 CI 徽章的公开访问在变更可见性后复核。
+- [ ] 在拟发布提交上亲自走一遍合成样本流程，核对质量概览、预处理、保存、导出和 Python 脚本复现。
+- [ ] 核对 GitHub Actions 的 Windows 与 Docker 任务对应同一提交，复核日志和媒体可公开，确认私密漏洞报告渠道和负责响应的人。
+- [ ] 核对分发标签名称、双语发布说明、许可证、第三方声明及源码打包内容，确认仓库归属、分支保护和公开时间。
 
 官方操作参考：[首次导入](https://docs.github.com/en/migrations/importing-source-code/using-the-command-line-to-import-source-code/adding-locally-hosted-code-to-github) · [管理 Release](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository) · [私密报告](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability)

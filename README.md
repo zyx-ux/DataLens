@@ -1,8 +1,15 @@
 # DataLens
 
-DataLens is a local CSV workbench for research and teaching. Inspect a dataset, preview a sequence of changes, then save a derived version and reproduce it in Python. The interface is in Simplified Chinese.
+[![GitHub Actions CI](https://github.com/zyx-ux/DataLens/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zyx-ux/DataLens/actions/workflows/ci.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-315c48)](LICENSE)
+[![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white)](#run-locally-on-windows)
+[![Vue 3](https://img.shields.io/badge/Vue-3-2e7860?logo=vuedotjs&logoColor=white)](#architecture-and-repository-layout)
+[![FastAPI](https://img.shields.io/badge/FastAPI-backend-007f70?logo=fastapi&logoColor=white)](docs/ARCHITECTURE.md)
+[![Docker Compose](https://img.shields.io/badge/Docker-Compose-1868a6?logo=docker&logoColor=white)](#run-with-docker)
 
-[简体中文](README_zh.md) · [Development rules](AGENTS.md) · [Product](docs/PRODUCT.md) · [Architecture and API](docs/ARCHITECTURE.md) · [Roadmap](docs/ROADMAP.md) · [Progress](docs/PROGRESS.md) · [Verification](docs/VERIFICATION.md) · [Changelog](CHANGELOG.md)
+**A local CSV workbench for research and teaching.** Inspect data quality, preview preprocessing steps, and save derived datasets with a record of each transformation. Reproduce the result with a downloadable Python script while preserving the original CSV. The interface uses Simplified Chinese.
+
+[简体中文](README_zh.md) · [Quick start](#quick-start) · [Data quality](#inspect-data-quality) · [Preprocessing](#process-and-version-data) · [Docker](#run-with-docker) · [Tests](#tests-and-build)
 
 ![DataLens showing the built-in synthetic penguin sample](docs/screenshots/workbench.jpg)
 
@@ -11,8 +18,6 @@ DataLens is a local CSV workbench for research and teaching. Inspect a dataset, 
 | Preview and statistics | Page through original text, check inferred types, distributions and missing values. |
 | Data quality | Investigate duplicates, potential outliers, field variation and gaps by group. |
 | Preprocessing | Compare before and after, reuse recipes and trace each version to its parent with SHA-256 digests. |
-
-The launcher, lock file and Docker instructions below apply to `main` after the `v0.3.0` archive.
 
 DataLens is available under the [MIT License](LICENSE). Third-party materials retain their own license terms. See [Third-party notices](THIRD_PARTY_NOTICES.md) for the icons used in the documentation screenshots.
 
@@ -51,40 +56,42 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-Open `http://127.0.0.1:5173/` and select **上传 CSV** to load a file. The API health endpoint is `http://127.0.0.1:8000/api/health` and the OpenAPI documentation is at `http://127.0.0.1:8000/docs`. Check that both ports are free before startup. Press `Ctrl+C` in each window to stop the services.
+Open `http://127.0.0.1:5173/` and select **Upload CSV (上传 CSV)** to load a file. The API health endpoint is `http://127.0.0.1:8000/api/health` and the OpenAPI documentation is at `http://127.0.0.1:8000/docs`. Check that both ports are free before startup. Press `Ctrl+C` in each window to stop the services.
 
 To use another API port, set Uvicorn's `--port` in window 1 and set the same port in window 2 before starting Vite. For example, use `--port 8172` with `$env:DATALENS_API_PORT = '8172'`. Both the Vite dev server and preview server use this setting.
 
 ## Inspect data quality
 
-Select a dataset and open **数据质量** in the sidebar. Try the [eight-row synthetic CSV](docs/examples/quality_example.csv) and compare the results with the [expected counts](docs/PRODUCT.md#合成数据示例).
+Select a dataset and open **Data Quality (数据质量)** in the sidebar. Try the [eight-row synthetic CSV](docs/examples/quality_example.csv) and compare the results with the [expected counts](docs/PRODUCT.md#合成数据示例).
 
 ![Quality overview with one missing cell and two duplicate rows](docs/screenshots/quality-overview.jpg)
 
 | View | What to check |
 | --- | --- |
-| 质量概览 | Review dimensions, missing cells and rows, full-row duplicates, potential outlier cells and constant fields. The overview always uses 1.5 × IQR for all numeric fields. |
-| 缺失值 | Sort and filter fields. Compare the bars with a heatmap of missing fractions in up to 50 consecutive blocks of rows. |
-| 重复值 | Check all fields or a combination. Three matching rows count as three duplicate records and two redundant records if one is kept. |
-| 异常值 | Choose a numeric field, IQR or Z-Score, and a threshold. Inspect the box plot and flagged values before drawing conclusions. |
-| 字段质量 | Inspect the distinct fraction among nonmissing values, sample variance, standard deviation and low-variance flags. Adjust the variance threshold to match the units. |
-| 时间序列 | Select an ISO date or timestamp, optional grouping field and fixed sampling interval. Check repeated times, off-grid observations and missing intervals per group. Times without offsets are treated as UTC. |
+| Overview (质量概览) | Review dimensions, missing cells and rows, full-row duplicates, potential outlier cells and constant fields. The overview always uses 1.5 × IQR for all numeric fields. |
+| Missing Values (缺失值) | Sort and filter fields. Compare the bars with a heatmap of missing fractions in up to 50 consecutive blocks of rows. |
+| Duplicates (重复值) | Check all fields or a combination. Three matching rows count as three duplicate records and two redundant records if one is kept. |
+| Outliers (异常值) | Choose a numeric field, IQR or Z-Score, and a threshold. Inspect the box plot and flagged values before drawing conclusions. |
+| Field Quality (字段质量) | Inspect the distinct fraction among nonmissing values, sample variance, standard deviation and low-variance flags. Adjust the variance threshold to match the units. |
+| Time Series (时间序列) | Select an ISO date or timestamp, optional grouping field and fixed sampling interval. Check repeated times, off-grid observations and missing intervals per group. Times without offsets are treated as UTC. |
 
-Open **方法与 Python** on any view for the method, formula, settings, use cases, limitations and example code. Run examples with the original CSV in the working directory or update the file path. The built-in CSV is in `backend/app/sample/`. DataLens leaves the original bytes intact and never deletes flagged records.
+Open **Method & Python (方法与 Python)** on any view for the method, formula, settings, use cases, limitations and example code. Run examples with the original CSV in the working directory or update the file path. The built-in CSV is in `backend/app/sample/`. DataLens leaves the original bytes intact and never deletes flagged records.
 
 Numeric statistics use double precision. Columns that fail the precision check, including adjacent integers above the exact float range, use text statistics. Previews preserve original text. Duplicate checks compare trimmed text. Time continuity uses fixed intervals in seconds.
 
 ## Process and version data
 
-Try this with `quality_example.csv`. Under **数据预处理**, fill `value` with its median (10). Select **添加步骤** → **重复值处理** and leave all fields unchecked for full-row deduplication. Run **运行预览**. The result has 7 rows, 4 columns and no missing cells. The original keeps all 8 rows.
+![DataLens workflow using synthetic data. Upload a CSV, inspect quality, fill missing values, deduplicate rows, compare the preview, and download a Python script.](docs/screenshots/workflow.gif)
+
+Try this with `quality_example.csv`. Under **Preprocessing (数据预处理)**, select **Median Fill (中位数填充)** for `value` to fill the missing value with 10. Choose **Add Step (添加步骤)**, select **Deduplicate (重复值处理)** and leave all fields unchecked for full-row deduplication. Select **Run Preview (运行预览)**. The result has 7 rows, 4 columns and no missing cells. The original keeps all 8 rows.
 
 ![Median fill followed by full-row deduplication](docs/screenshots/processing.jpg)
 
-Open **数据预处理**. Choose an operation and field, add steps in order and run **运行预览**. Compare the first ten rows on each side and the full-table counts. Select a step to edit its parameters, or use **撤销末步** to remove the last added step. Re-run the preview after edits.
+Choose an operation and field, add steps in order and run the preview. Compare the first ten rows on each side and the full-table counts. Select a step to edit its parameters, or use **Undo Last Step (撤销末步)** to remove the last added step. Re-run the preview after edits.
 
-The workbench supports missing values, deduplication, outlier flags, clipping and deletion, column management, type conversion, numeric, category and time filters, scaling and categorical encoding. **处理配置** saves a reusable sequence locally. **保存为派生数据集** creates a new dataset with its own CSV, parent, source, UTC timestamp, ordered parameters, changes and SHA-256 digests. Use **导出当前 CSV** to export the selected version. Back up the entire data directory, including SQLite and all CSVs.
+The workbench supports missing values, deduplication, outlier flags, clipping and deletion, column management, type conversion, numeric, category and time filters, scaling and categorical encoding. **Processing Recipes (处理配置)** saves a reusable sequence locally. **Save as Derived Dataset (保存为派生数据集)** creates a new dataset with its own CSV, parent, source, UTC timestamp, ordered parameters, changes and SHA-256 digests. Use **Export Current CSV (导出当前 CSV)** to export the selected version. Back up the entire data directory, including SQLite and all CSVs.
 
-Open **Python 处理脚本** after preview and download `process.py`. With the backend dependencies installed, run `python process.py input.csv output.csv` using the exact parent CSV and a new output path. The script verifies both hashes. Characters that the output terminal or pipe cannot encode appear as escapes such as `\u6c49` in the printed summary. The CSV itself is written in UTF-8. Explicit type annotations are stored in DataLens metadata because CSV has no schema.
+Open **Python Processing Script (Python 处理脚本)** after preview and select **Download process.py (下载 process.py)**. With the backend dependencies installed, run `python process.py input.csv output.csv` using the exact parent CSV and a new output path. The script verifies both hashes. Characters that the output terminal or pipe cannot encode appear as escapes such as `\u6c49` in the printed summary. The CSV itself is written in UTF-8. Explicit type annotations are stored in DataLens metadata because CSV has no schema.
 
 Statistical transformations fit the current table. Split data before predictive studies and fit only on training observations. Backward filling and interpolation use future rows. Separate groups, sort each by time and verify equal spacing before interpolating. In the example, row 4 belongs to A but the next value belongs to B. Row-based interpolation returns 10.5 across stations. Use the median example above for the walkthrough.
 
@@ -133,10 +140,11 @@ docker/            Backend image, frontend image, and Nginx proxy
 scripts/           Windows one-click launcher
 ```
 
-For the experimental local container setup, run `docker compose config` then `docker compose up --build` and open
+## Run with Docker
+
+Run `docker compose config` and `docker compose up --build`, then open
 `http://127.0.0.1:8080/`. The named Docker volume stores the SQLite database
-and CSV files. Stop with `docker compose down`; remove the volume only after
-backing up data and confirming that removal is intended.
+and CSV files. `docker compose down` stops the services and retains the volume.
 
 Use [the capacity example](docs/ARCHITECTURE.md#容量配置) for isolated larger runs. `DATALENS_DATA_DIR` selects storage only. All limits apply together, so 19 columns allow at most 26,315 data rows by default. The Docker proxy also enforces 10 MiB.
 
@@ -145,7 +153,10 @@ Use [the capacity example](docs/ARCHITECTURE.md#容量配置) for isolated large
 V0.1 covers the CSV workbench, V0.2 quality analysis, and V0.3 preprocessing
 and version history. V0.4 exploratory visualization and later scientific
 analysis stages remain planned and are not implemented in this release. See
-[`docs/ROADMAP.md`](docs/ROADMAP.md).
+[`docs/ROADMAP.md`](docs/ROADMAP.md). The [release candidate notes](docs/RELEASE_NOTES_0.3.1.md)
+cover the first public release preparation.
+
+[Product scope](docs/PRODUCT.md) · [Development progress](docs/PROGRESS.md) · [Changelog](CHANGELOG.md)
 
 Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request
 and [`SECURITY.md`](SECURITY.md) before reporting a vulnerability. Key V0.3
