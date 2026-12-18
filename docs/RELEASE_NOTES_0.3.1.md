@@ -9,7 +9,7 @@ DataLens 是面向科研与教学的本地单用户 CSV 工作台。它提供原
 - 质量检查覆盖缺失、重复、潜在异常、字段变异性和固定间隔的时间序列。
 - 预处理支持填补、去重、异常标记、筛选、类型转换、缩放和分类编码。保存时保留父版本、处理步骤与 SHA-256。
 - 修复独立脚本在 Windows cp1252 等编码环境中打印含中文的摘要会异常退出的问题。可表示的字符直接显示，其余字符转义。CSV 继续以 UTF-8 写入，处理结果和精度保持一致。
-- 改善双语 README 导航与操作说明，加入[合成样本演示](screenshots/workflow.gif)。容器 CI 检查关闭和重建容器后是否仍能读取原件、派生结果和处理历史。
+- 改善双语 README 导航与操作说明，加入[合成样本演示](screenshots/workflow.gif)。容器 CI 检查 Nginx 的 200 MiB 上传边界、重建容器后的原件和派生文件及其处理历史，以及独立 Python 脚本重放结果。
 
 ## 安装与试用
 
@@ -32,7 +32,7 @@ DataLens is a local, single-user CSV workbench for research and teaching. It com
 - Check missing values, duplicates, potential outliers, field variation, and fixed-interval time series.
 - Preview filling, deduplication, outlier flags, filtering, type conversion, scaling, and categorical encoding. Saved versions retain their parent, steps, and SHA-256 digests.
 - Standalone scripts now escape characters that a terminal or pipe cannot encode, including Chinese text under Windows cp1252. CSV output remains UTF-8 with the same values and numerical precision.
-- Updated bilingual README navigation and UI guidance with a [synthetic-data demo](screenshots/workflow.gif). Container CI checks that original and derived CSVs and their processing history survive container recreation.
+- Updated bilingual README navigation and UI guidance with a [synthetic-data demo](screenshots/workflow.gif). Container CI checks the 200 MiB Nginx upload boundary, file and processing history persistence after container recreation, and standalone Python replay.
 
 ### Install and try
 
