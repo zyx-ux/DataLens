@@ -1,16 +1,19 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { Download, History, Play, Plus, Save, Undo2 } from '@lucide/vue'
-import { api, type DatasetPage, type DatasetSummary, type ProcessingPreview, type Recipe, type Step, type VersionRecord } from '../api'
-import { formatNumber } from '../format'
+import { api, type Capacity, type DatasetPage, type DatasetSummary, type ProcessingPreview, type Recipe, type Step, type VersionRecord } from '../api'
+import { formatBytes, formatNumber } from '../format'
 import StepForm from './StepForm.vue'
 import SampleTable from './SampleTable.vue'
 import { actions, newStep, stepFields } from './steps'
 import './processing.css'
 
-const props = defineProps<{ dataset: DatasetSummary; page?: DatasetPage }>()
+const props = defineProps<{ dataset: DatasetSummary; page?: DatasetPage; capacity?: Capacity }>()
 const emit = defineEmits<{ saved: [dataset: DatasetSummary]; select: [id: string] }>()
 const dataset = props.dataset
+const overBudget = computed(() => props.capacity &&
+  (dataset.size_bytes > props.capacity.max_work_bytes ||
+   dataset.row_count * dataset.column_count > props.capacity.max_work_cells))
 const fields = dataset.columns.map(column => column.name)
 const preferred = dataset.columns.find(c => c.numeric && c.missing) ?? dataset.columns.find(c => c.numeric)
 const steps = ref<Step[]>([newStep('missing', preferred?.name ?? fields[0])])
@@ -89,7 +92,7 @@ function downloadScript() {
 }
 
 async function execute(save = false) {
-  if (busy.value) return
+  if (busy.value || overBudget.value) return
   busy.value = save ? '正在保存派生版本…' : '正在处理全部记录…'
   error.value = ''
   try {
@@ -129,7 +132,7 @@ onMounted(async () => {
       </a>
     </header>
     <div class="proc-layout">
-      <fieldset class="card editor" :disabled="!!busy">
+      <fieldset class="card editor" :disabled="!!busy || overBudget">
         <h2>处理流水线</h2>
         <div class="step-list">
           <button v-for="(step, i) in steps" :key="i" :aria-pressed="i === active" @click="active = i">
@@ -158,12 +161,17 @@ onMounted(async () => {
         </details>
       </fieldset>
       <div class="proc-results">
+        <p v-if="overBudget && capacity" class="card feedback-card" role="status">
+          当前数据集超过预处理预算（{{ formatBytes(capacity.max_work_bytes) }} 或
+          {{ formatNumber(capacity.max_work_cells) }} 个单元格）。仍可查看历史、分析质量和导出当前 CSV。
+        </p>
         <p v-if="busy" class="card feedback-card" role="status">{{ busy }}</p>
         <p v-if="error" class="card feedback-card error-message" role="alert">{{ error }}</p>
         <section v-if="!preview" class="card proc-empty">
           <h2>处理前 · {{ dataset.filename }}</h2>
           <p>当前 {{ formatNumber(dataset.row_count) }} 行、{{ dataset.column_count }} 列，缺失 {{ formatNumber(dataset.missing_cells) }} 个单元格。</p>
           <SampleTable v-if="page" :columns="fields" :rows="page.rows.slice(0, 10)" />
+          <p v-if="page?.truncated_cells">当前页中的长单元格只显示前 512 个字符，完整内容可通过 CSV 导出查看。</p>
           <p>显示预览第 {{ page?.page ?? 1 }} 页的前 10 行。运行预览后可核对全表变化，再保存为独立数据集。</p>
         </section>
         <template v-else>

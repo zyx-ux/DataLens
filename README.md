@@ -97,7 +97,9 @@ Statistical transformations fit the current table. Split data before predictive 
 
 ## CSV format and storage
 
-Use a comma-separated UTF-8 file with an optional BOM. Include a header with unique, nonempty names and at least one data row. Limits are 10 MiB (10,485,760 bytes), 100,000 rows, 128 columns, and 500,000 data cells. Export from Excel using its **CSV UTF-8 (Comma delimited)** format.
+Use a comma-separated UTF-8 file with an optional BOM, unique nonempty headers and at least one data row. The default import ceilings are **200 MiB, 1,000,000 data rows, 500 columns and 20,000,000 data cells**. All four apply. For example, 500 columns allow up to 40,000 rows. Export from Excel using **CSV UTF-8 (Comma delimited)**.
+
+The upload dialog shows file transfer progress, then reports that the server is validating and calculating full-dataset statistics. Browsing uses server-side pages. Preprocessing has a separate default budget of **64 MiB and 10,000,000 cells** because transformations keep the working table in memory. You can still browse, run quality checks and export datasets above that budget. See [capacity settings](docs/ARCHITECTURE.md#容量配置).
 
 The backend stores unchanged upload bytes in `backend/data/uploads/` and metadata and statistics in `backend/data/datasets.sqlite3`. To choose a different location, set `$env:DATALENS_DATA_DIR` to an absolute path outside the repository before launching the backend. Back up both the database and the uploads directory together while the backend is stopped.
 
@@ -146,7 +148,7 @@ Run `docker compose config` and `docker compose up --build`, then open
 `http://127.0.0.1:8080/`. The named Docker volume stores the SQLite database
 and CSV files. `docker compose down` stops the services and retains the volume.
 
-Use [the capacity example](docs/ARCHITECTURE.md#容量配置) for isolated larger runs. `DATALENS_DATA_DIR` selects storage only. All limits apply together, so 19 columns allow at most 26,315 data rows by default. The Docker proxy also enforces 10 MiB.
+Compose passes through the capacity settings. Its Nginx proxy caps requests at 200 MiB. For large files, leave room on the data volume for the original, any derived exports and temporary analysis files. See [capacity settings](docs/ARCHITECTURE.md#容量配置).
 
 ## Roadmap, contribution, and limitations
 
@@ -160,8 +162,8 @@ cover the first public release preparation.
 
 Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a pull request
 and [`SECURITY.md`](SECURITY.md) before reporting a vulnerability. Key V0.3
-limitations are single-user loopback operation, in-memory processing, default
-10 MiB/100,000-row/500,000-cell limits, fixed-second time intervals, and the
+limitations include single-user loopback operation, a separate memory budget for
+preprocessing, fixed-second time intervals, and the
 fact that preprocessing interpolation follows current row order without
 automatic time sorting or group inference. See the architecture and progress
 documents for the full statistical definitions and known limits.

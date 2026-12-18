@@ -2,16 +2,17 @@
 import { ElDialog } from 'element-plus'
 import { CloudUpload, FileSpreadsheet, X } from '@lucide/vue'
 import { nextTick, ref, watch } from 'vue'
-import { api, type DatasetSummary } from '../api'
-import { formatBytes } from '../format'
+import { api, type Capacity, type DatasetSummary } from '../api'
+import { formatBytes, formatNumber } from '../format'
 
 const open = defineModel<boolean>({ required: true })
-const props = defineProps<{ maxBytes: number }>()
+const props = defineProps<{ capacity: Capacity }>()
 const emit = defineEmits<{ uploaded: [dataset: DatasetSummary] }>()
 const input = ref<HTMLInputElement>()
 const selection = ref<File>()
 const dragging = ref(false)
 const uploading = ref(false)
+const percent = ref(0)
 const error = ref('')
 
 function reset() {
@@ -25,7 +26,9 @@ function choose(file: File | undefined) {
   reset()
   if (!file) return
   if (!file.name.toLowerCase().endsWith('.csv')) error.value = '请选择扩展名为 .csv 的文件。'
-  else if (file.size > props.maxBytes) error.value = `文件大小超过 ${formatBytes(props.maxBytes)} 上限。`
+  else if (file.size > props.capacity.max_upload_bytes) {
+    error.value = `文件大小超过 ${formatBytes(props.capacity.max_upload_bytes)} 上限。`
+  }
   else if (file.size === 0) error.value = '所选文件为空。'
   else selection.value = file
 }
@@ -46,9 +49,10 @@ async function upload() {
   const file = selection.value
   if (!file || uploading.value) return
   uploading.value = true
+  percent.value = 0
   error.value = ''
   try {
-    const dataset = await api.upload(file)
+    const dataset = await api.upload(file, (value) => { percent.value = value })
     open.value = false
     emit('uploaded', dataset)
   } catch (cause) {
@@ -76,7 +80,11 @@ watch(open, async (visible) => {
     :show-close="!uploading"
     destroy-on-close
   >
-    <p class="upload-hint">请选择带表头的 UTF-8 CSV 文件，最大 {{ formatBytes(maxBytes) }}。</p>
+    <p class="upload-hint">
+      请选择带表头的 UTF-8 CSV 文件。上限 {{ formatBytes(capacity.max_upload_bytes) }}、
+      {{ formatNumber(capacity.max_rows) }} 行、{{ formatNumber(capacity.max_columns) }} 列和
+      {{ formatNumber(capacity.max_cells) }} 个数据单元格，以先达到的限制为准。
+    </p>
     <input
       ref="input"
       class="sr-only"
@@ -109,10 +117,16 @@ watch(open, async (visible) => {
       </button>
     </div>
     <p v-if="error" class="error-message" role="alert">{{ error }}</p>
+    <div v-if="uploading" role="status">
+      <template v-if="percent < 100">
+        <progress :value="percent" max="100" aria-label="文件上传进度"></progress> {{ percent }}%
+      </template>
+      <p v-else>文件已发送。正在校验记录并计算全量统计，大文件可能需要更长时间。</p>
+    </div>
     <template #footer>
       <button type="button" class="secondary-button" :disabled="uploading" @click="open = false">取消</button>
       <button type="button" class="primary-button" :disabled="!selection || uploading" @click="upload">
-        {{ uploading ? '正在验证并上传…' : '上传文件' }}
+        {{ uploading ? '处理中…' : '上传文件' }}
       </button>
     </template>
   </ElDialog>

@@ -7,7 +7,7 @@ import {
 } from '@lucide/vue'
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue'
 import { version } from '../package.json'
-import { api, type DatasetItem, type DatasetPage, type DatasetSummary } from './api'
+import { api, type Capacity, type DatasetItem, type DatasetPage, type DatasetSummary } from './api'
 import UploadDialog from './components/UploadDialog.vue'
 import { fieldLabels, formatBytes, formatNumber, missingRate } from './format'
 
@@ -24,7 +24,7 @@ const pageSize = ref(10)
 const panel = ref<Panel>('preview')
 const uploadOpen = ref(false)
 const sidebarOpen = ref(false)
-const maxBytes = ref(10 * 1024 ** 2)
+const capacity = ref<Capacity>()
 const loading = ref(true)
 const initializing = ref(false)
 const connected = ref(false)
@@ -63,7 +63,7 @@ async function loadRows() {
   rowsLoading.value = true
   rowsError.value = ''
   try {
-    const result = await api.rows(activeId.value, page.value, pageSize.value)
+    const result = await api.rows(activeId.value, page.value, pageSize.value, 512)
     if (request === previewRequest) rows.value = result
   } catch (cause) {
     if (request === previewRequest) rowsError.value = message(cause)
@@ -103,7 +103,7 @@ async function initialize() {
   try {
     const [items, config] = await Promise.all([api.list(), api.config()])
     datasets.value = items
-    maxBytes.value = config.max_upload_bytes
+    capacity.value = config
     connected.value = true
     const first = items[0]
     if (first) await selectDataset(first.id)
@@ -239,7 +239,7 @@ onMounted(initialize)
 
           <QualityPanel v-if="summary && panel === 'quality'" :key="summary.id" :dataset="summary" />
           <ProcessingPanel v-else-if="summary && panel === 'processing'" :key="summary.id"
-            :dataset="summary" :page="rows" @saved="onUploaded" @select="selectDataset" />
+            :dataset="summary" :page="rows" :capacity="capacity" @saved="onUploaded" @select="selectDataset" />
           <template v-else-if="summary">
             <section class="dataset-heading" aria-label="当前数据集">
               <span class="dataset-icon"><FileSpreadsheet :size="24" :stroke-width="1.85" aria-hidden="true" /></span>
@@ -279,6 +279,9 @@ onMounted(initialize)
                     <button type="button" class="secondary-button" @click="loadRows">重新加载</button>
                   </div>
                   <template v-else>
+                    <p v-if="rows?.truncated_cells" class="feedback-card">
+                      当前页的长单元格只显示前 512 个字符，可导出 CSV 查看完整内容。
+                    </p>
                     <div class="table-scroll" tabindex="0" role="region" aria-label="数据预览表格">
                       <table class="data-table">
                         <thead>
@@ -395,7 +398,7 @@ onMounted(initialize)
           </template>
         </main>
       </div>
-      <UploadDialog v-model="uploadOpen" :max-bytes="maxBytes" @uploaded="onUploaded" />
+      <UploadDialog v-if="capacity" v-model="uploadOpen" :capacity="capacity" @uploaded="onUploaded" />
     </div>
   </ElConfigProvider>
 </template>

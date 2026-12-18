@@ -135,6 +135,10 @@ def analyze_duplicates(data: CsvData, options: DuplicateRequest) -> DuplicateRep
             ))
             if len(preview) == DUPLICATE_PREVIEW:
                 break
+    return duplicate_result(fields, total, participating, redundant, preview)
+
+
+def duplicate_result(fields, total, participating, redundant, preview) -> DuplicateReport:
     return DuplicateReport(
         fields=fields,
         duplicate_rows=participating,
@@ -226,16 +230,19 @@ def analyze_outliers(data: CsvData, options: OutlierRequest) -> OutlierReport:
 
 def _field_quality(name: str, column: pd.Series, declared: FieldType | None) -> FieldQuality:
     kind, values = infer_type(column[column.ne("")], declared)
+    return field_quality(name, kind, values, len(column), int(values.nunique()))
+
+
+def field_quality(name: str, kind: FieldType, values: pd.Series, row_count: int, unique: int) -> FieldQuality:
     count = len(values)
-    missing = len(column) - count
-    unique = int(values.nunique())
+    missing = row_count - count
     stats = _numeric(values, "iqr", IQR_FACTOR) if kind in ("integer", "number") else None
     return FieldQuality(
         name=name,
         type=kind,
         count=count,
         missing=missing,
-        missing_rate=missing / len(column),
+        missing_rate=missing / row_count,
         unique=unique,
         unique_rate=unique / count if count else None,
         variance=stats.variance if stats else None,

@@ -19,7 +19,7 @@ DataLens 是面向科研与教学的本地单用户 CSV 工作台。它提供原
 
 ## 已知限制
 
-应用供可信的本地单用户使用，无登录功能。默认限制为 10 MiB、100,000 行、128 列和 500,000 个数据单元格，处理在内存中执行。时间连续性按固定秒数检查，方向填补和插值依据当前行序，需先检查分组、排序及未来信息泄漏。预测分析应先划分数据，仅在训练集拟合参数。
+应用供可信的本地单用户使用，无登录功能。默认导入限制为 200 MiB、100 万行、500 列和 2,000 万数据单元格。内存预处理另限 64 MiB 与 1,000 万单元格。时间连续性按固定秒数检查，方向填补和插值依据当前行序，需先检查分组、排序及未来信息泄漏。预测分析应先划分数据，仅在训练集拟合参数。
 
 项目采用 [MIT 许可证](../LICENSE)。第三方资源沿用各自的[许可](../THIRD_PARTY_NOTICES.md)。正式发布前按[发布手册](RELEASE.md)核对候选提交和验证结果。
 
@@ -42,6 +42,6 @@ DataLens is a local, single-user CSV workbench for research and teaching. It com
 
 ### Known limitations
 
-Run DataLens on loopback for one trusted user. It has no login. Defaults are 10 MiB, 100,000 rows, 128 columns, and 500,000 data cells. Processing runs in memory. Time continuity uses fixed-second intervals. Directional filling and interpolation follow the current row order. Check group boundaries, time order, and future-data leakage. Fit predictive transformations on training observations only.
+Run DataLens on loopback for one trusted user. It has no login. Default import limits are 200 MiB, 1,000,000 rows, 500 columns, and 20,000,000 data cells. In-memory preprocessing has a separate default budget of 64 MiB and 10,000,000 cells. Time continuity uses fixed-second intervals. Directional filling and interpolation follow the current row order. Check group boundaries, time order, and future-data leakage. Fit predictive transformations on training observations only.
 
 DataLens uses the [MIT License](../LICENSE). Third-party materials retain their [own terms](../THIRD_PARTY_NOTICES.md). The [release guide](RELEASE.md) describes verification before public distribution.

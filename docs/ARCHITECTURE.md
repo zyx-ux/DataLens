@@ -14,10 +14,11 @@
 | `backend/app/quality.py` | 概览、缺失值聚合、重复检测、数值异常检测和字段质量指标。 |
 | `backend/app/time_quality.py` | 时间解析、分组、重复时间与固定频率缺口分析。 |
 | `backend/app/store.py` | SQLite 数据集摘要、同源版本记录、配置、CSV 持久化和预览分页。 |
+| `backend/app/capacity.py`、`backend/app/file_analysis.py` | 导入与预处理预算、分批落盘的精确统计、重复检查和字段投影。 |
 | `backend/app/preprocess.py`、`processing.py`、`script.py` | 严格的步骤参数、预览校验、变换算法和独立脚本打包。 |
 | `backend/tests/`、`frontend/src/**/*.test.ts` | 算法、持久化、API、前端格式化、请求与质量分析测试。 |
 
-Vue 通过 Vite 的 `/api` 代理访问 FastAPI。后端先限制上传请求体大小，再使用 Python `csv` 校验记录并保留单元格文本，用 Pandas 和 NumPy 计算列统计。校验和统计完成后，后端以服务端生成的 ID 写入原件并在 SQLite 记录统计快照。写入或数据库提交失败时清理对应的上传文件。
+Vue 通过 Vite 的 `/api` 代理访问 FastAPI。后端分块写入临时上传文件并计算 SHA-256，逐条校验 UTF-8 CSV。校验和列统计完成后，将临时文件移动到原件路径，并在同一次 SQLite 事务中保存摘要和分页索引。失败时清理对应暂存文件。导出先以有界缓冲区校验 SHA-256，再分块返回文件。
 
 数据集概要和描述性统计读取 SQLite 快照。预览和质量分析通过 `DatasetStore.read_data` 按 ID 读取 CSV。内置示例在启动时读取字节，每次变换单独解析。旧版 `datasets` 表可继续使用。缺少 SHA-256 的旧摘要在读取时用原件重新计算，以修正历史精度问题，原记录保留。旧文件首次读取之前的完整性无法追溯。
 
@@ -35,7 +36,7 @@ Vue 通过 Vite 的 `/api` 代理访问 FastAPI。后端先限制上传请求体
 | 方法与路径 | 用途 |
 | --- | --- |
 | `GET /api/health` | 返回服务状态。 |
-| `GET /api/config` | 返回上传字节上限。 |
+| `GET /api/config` | 返回 `max_upload_bytes`、`max_rows`、`max_columns`、`max_cells`、`max_work_bytes`、`max_work_cells`。 |
 | `GET /api/datasets` | 返回本地数据集与内置示例的列表。 |
 | `POST /api/datasets?filename=example.csv` | 请求体直接提供 CSV 字节，`Content-Type` 使用 `text/csv` 或 `application/octet-stream`。成功返回 `201` 和数据集概要。文件名应进行 URL 编码。 |
 | `GET /api/datasets/{id}` | 返回数据集和列统计，示例 ID 为 `sample`。 |
@@ -45,7 +46,9 @@ Vue 通过 Vite 的 `/api` 代理访问 FastAPI。后端先限制上传请求体
 | `POST /api/datasets/{id}/quality/outliers` | 对单个数值字段计算异常阈值、标记和箱线图数据。 |
 | `POST /api/datasets/{id}/quality/time` | 按指定频率分析时间序列，返回全表统计和当前页分组。 |
 
-上传按实际读取字节数执行 10 MiB 上限，并提前拒绝超限的 `Content-Length`。数据集限制为 100,000 行、128 列、500,000 个数据单元格，单字段长度还受 Python CSV 解析器限制。格式错误、缺少表头或没有数据记录返回 `400`，文件或表格超限返回 `413`，媒体类型不支持返回 `415`，不存在的 ID 返回 `404`，已登记的原件无法读取返回 `500`。
+上传按实际接收字节数执行[容量配置](#容量配置)，提前拒绝超限的 `Content-Length`。单条逻辑记录限 10,485,760 个字符，单字段还受 Python CSV 解析器限制。格式错误返回 `400`，容量超限返回 `413`，媒体类型不支持返回 `415`，不存在的 ID 返回 `404`，原件不可读返回 `500`，分析临时文件无法读写时返回 `507`。
+
+新数据每 512 条逻辑记录保存一个定位点，分页在校验文件摘要后从定位点读取所需记录。索引匹配对应的 SHA-256，正常翻页只解码一个索引步长以内的跳过记录及当前页。旧数据没有索引时按行跳过，原件及版本关系可继续读取。分页可传 `max_cell_chars`（1–4,096）截短返回的长文本，并在 `truncated_cells` 报告数量。浏览器使用 512 字符上限，导出保留完整内容。
 
 ## 质量分析接口
 
@@ -75,7 +78,7 @@ Vue 通过 Vite 的 `/api` 代理访问 FastAPI。后端先限制上传请求体
 
 ### 重复值
 
-`POST /api/datasets/{id}/quality/duplicates` 接受最多 128 个互不重复的字段。传 `{}` 或 `{"fields":[]}` 比较整行。检查站点与时间组合时可发送以下请求体。
+`POST /api/datasets/{id}/quality/duplicates` 接受最多 500 个互不重复的存在字段。传 `{}` 或 `{"fields":[]}` 比较整行。检查站点与时间组合时可发送以下请求体。
 
 ```json
 {"fields":["site","time"]}
@@ -110,7 +113,7 @@ Vue 通过 Vite 的 `/api` 代理访问 FastAPI。后端先限制上传请求体
 
 - `field` 必填，可选含部分无效时间的文本字段。`group_field` 可省略或传 `null`，表示整表作为一组。指定时需与时间字段不同，按去除首尾空白后的文本分组，空值单列一组。
 - `interval_seconds` 是 1–31,536,000 的整数，默认 86,400 秒。前端将秒、分、小时、天或周换算为固定秒数。自然月、工作日和夏令时规则不在固定间隔模型内。
-- `page` 范围为 1–100,000，默认 1。`page_size` 范围为 1–100，默认 20。按分组首次出现顺序分页，超出末页时返回空的 `groups`。
+- `page` 范围为 1–1,000,000，默认 1。`page_size` 范围为 1–100，默认 20。按分组首次出现顺序分页，超出末页时返回空的 `groups`。
 
 时间文本去除首尾空白后按 ISO 日期或日期时间解析，例如 `2026-01-01`、`2026-01-01T08:00:00+08:00`。仅日期按午夜，无时区按 UTC，有偏移量时转换到 UTC。时间精度为微秒。同一组内指向同一 UTC 时刻的记录视为时间重复。缺失和解析失败分别统计，均不参与重复和连续性判断。
 
@@ -172,26 +175,27 @@ SQLite 启动时按需增加 `versions`、`recipes`。新版本用随机 ID 排�
 
 V0.3 面向单用户本机使用。应用依赖回环地址及本地文件权限，后端与前端默认分别监听 `127.0.0.1:8000` 和 `127.0.0.1:5173`。如 Uvicorn 改用 `--port 8172`，请在启动 Vite 开发或预览服务前设置 `$env:DATALENS_API_PORT = '8172'`。默认数据目录 `backend/data/` 由 Git 忽略。
 
-`create_app` 的 `max_upload_bytes`、`max_rows`、`max_cells` 供隔离容量验证覆盖。`benchmark.py` 使用 48 MiB、450,000 行、8,500,000 单元格和 128 列，默认入口沿用 10 MiB、100,000 行、500,000 单元格和 128 列。派生 CSV 受同一组限制。测量方法和结果见[验收记录](VERIFICATION.md)。
-
 ### 容量配置
 
-固定列数 C 时，最多读取 `min(max_rows, floor(max_cells/C))` 条数据记录，同时检查字节数和最多 128 列。`GET /api/config` 只报告字节上限。前端在上传前按文件大小检查，行列与单元格数由后端解析时检查。`DATALENS_DATA_DIR` 用于选择数据目录。日常入口使用默认容量。
+导入同时受四项上限约束。固定列数 C 时，最多读取 `min(max_rows, floor(max_cells/C))` 条数据记录。500 列允许 40,000 行。`GET /api/config` 返回当前值，前端显示容量、上传百分比及服务端校验与统计阶段。
 
-在 `backend/` 使用 PowerShell 和独立目录进行一次有界实验，先按实际空闲内存评估规模。下例使用与 `benchmark.py` 相同的参数，启动单进程服务。
+| 环境变量 | 默认值 | 可配置上限 |
+| --- | ---: | ---: |
+| `DATALENS_MAX_UPLOAD_BYTES` | 209,715,200（200 MiB） | 209,715,200 |
+| `DATALENS_MAX_ROWS` | 1,000,000 | 1,000,000 |
+| `DATALENS_MAX_COLUMNS` | 500 | 500 |
+| `DATALENS_MAX_CELLS` | 20,000,000 | 20,000,000 |
+| `DATALENS_MAX_WORK_BYTES` | 67,108,864（64 MiB） | 209,715,200 |
+| `DATALENS_MAX_WORK_CELLS` | 10,000,000 | 20,000,000 |
 
-```powershell
-$trial = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString()))
-$env:DATALENS_DATA_DIR = $trial.FullName
-.\.venv\Scripts\python.exe -c "import uvicorn; from app.main import create_app; uvicorn.run(create_app(max_upload_bytes=48*1024**2, max_rows=450000, max_cells=8500000), host='127.0.0.1', port=8172)"
-```
+配置接受正整数，重启后生效。Windows 在启动 PowerShell 设置 $env 变量，Docker Compose 从环境或 .env 读取并传给后端。预处理预算在加载完整工作表前检查，超限返回 `413 processing_budget_exceeded`。派生结果还需满足当前导入限制及预处理的字节和单元格上限。增大工作预算前按数据文本长度、基数和算子测量内存，默认值与实测见[验收记录](VERIFICATION.md)。
 
-另开窗口在 `frontend/` 设置 `$env:DATALENS_API_PORT = '8172'` 后执行 `npm.cmd run dev`。该实验的数据位于 `$trial.FullName`。重新打开大表需沿用同一目录和足够的行数、单元格预算。时间分析分组页码仍上限 100,000，分组很多时可增大 `page_size`。完成后停止两项服务，关闭实验窗口。默认 Docker 入口有独立的代理和应用上限。
+上传和全表质量概览按字节批次将列文本写入数据目录下的 scratch，然后每次加载一列执行原有类型推断和精确统计。重复检查把完整规范化文本键写入临时 SQLite，按原顺序返回有上限的明细。异常和时间检查仅读入需要的字段。质量检查延迟至用户打开对应视图，统计覆盖完整数据集。单进程串行执行重型分析任务。高基数单列、时间分组和全表预处理仍可能增加内存用量，磁盘需为临时文件与派生结果保留额外空间。
 
 ### 本地容器边界
 
-在仓库根目录执行 `docker compose config`，再执行 `docker compose up --build`。Nginx 将构建产物及 `/api/` 统一提供给 `127.0.0.1:8080`，限制 Host 为 `localhost` 或 `127.0.0.1`，请求体最多 10 MiB。后端在容器内监听 `0.0.0.0:8000`，仅通过 Compose 网络访问。只将可信容器接入该网络。宿主机入口只绑定 IPv4 回环，应用依赖本机访问权限。
+在仓库根目录执行 `docker compose config`，再执行 `docker compose up --build`。Nginx 将构建产物及 `/api/` 统一提供给 `127.0.0.1:8080`，限制 Host 为 `localhost` 或 `127.0.0.1`，请求体最多 200 MiB，后端响应读取超时为 600 秒。后端在容器内监听 `0.0.0.0:8000`，仅通过 Compose 网络访问。只将可信容器接入该网络。宿主机入口只绑定 IPv4 回环，应用依赖本机访问权限。
 
 后端以 UID 10001 运行，SQLite 与 CSV 位于 `datalens-data` 命名卷的 `/app/data`，与 Windows 默认目录分离。用 `docker compose stop` 停服后备份整个卷，`docker compose down` 保留卷。迁移时保持文件属主可写。容器构建上下文由根目录 `.dockerignore` 按所需源码、配置与合成样本放行。镜像基础标签会随上游更新，版本锁针对应用依赖。
 
-上传在内存中校验并计算统计。预览与质量分析每次请求都解析有大小上限的上传原件。时间分析只对实际观察到的时刻去重、排序并计算网格索引差，无须创建完整时间轴。大数据集或并发访问的吞吐取决于本机资源。SQLite 快照与原件分开保存，备份时需要包含二者。
+时间分析只对实际观察到的时刻去重、排序并计算网格索引差，无须创建完整时间轴。大数据集的吞吐取决于本机资源。备份需包含 SQLite 与原始及派生 CSV。

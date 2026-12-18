@@ -1,16 +1,23 @@
 from __future__ import annotations
 
+import io
 import json
 import sqlite3
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import UTC, datetime
-from hashlib import sha256
+from hashlib import file_digest, sha256
+from itertools import islice
 from pathlib import Path
+from threading import RLock
 from uuid import uuid4
 
 from pydantic import BaseModel, Field
 
-from .csv_analysis import MAX_CELLS, MAX_ROWS, ColumnStats, CsvData, DatasetError, FieldType, describe_columns, parse_csv
+from .capacity import Capacity
+from .csv_analysis import (
+    INDEX_STRIDE, ColumnStats, CsvData, CsvReader, DatasetError, FieldType, describe_columns, parse_csv,
+)
+from .file_analysis import column_statistics
 
 SAMPLE_ID = "sample"
 SAMPLE_FILE = Path(__file__).with_name("sample") / "penguins_sample.csv"
@@ -39,6 +46,7 @@ class DatasetPage(BaseModel):
     page_size: int
     total: int
     rows: list[list[str]]
+    truncated_cells: int = 0
 
 
 def build_summary(
@@ -60,9 +68,11 @@ def build_summary(
 
 
 class DatasetStore:
-    def __init__(self, data_dir: Path, max_rows: int = MAX_ROWS, max_cells: int = MAX_CELLS):
-        self.max_rows = max_rows
-        self.max_cells = max_cells
+    def __init__(self, data_dir: Path, capacity: Capacity):
+        self.capacity = capacity
+        self.workspace = data_dir / "scratch"
+        self.workspace.mkdir(parents=True, exist_ok=True)
+        self.analysis_lock = RLock()
         self.database = data_dir / "datasets.sqlite3"
         self.uploads = data_dir / "uploads"
         self.uploads.mkdir(parents=True, exist_ok=True)
@@ -93,35 +103,59 @@ class DatasetStore:
                     steps TEXT NOT NULL
                 )
             """)
-        self.raw_sample = SAMPLE_FILE.read_bytes()
-        self.sample = build_summary(SAMPLE_ID, SAMPLE_FILE.name, self.raw_sample, parse_csv(self.raw_sample), None)
+            connection.execute("""
+                CREATE TABLE IF NOT EXISTS csv_pages (
+                    id TEXT PRIMARY KEY REFERENCES datasets(id),
+                    checksum TEXT NOT NULL,
+                    offsets TEXT NOT NULL
+                )
+            """)
+        sample = SAMPLE_FILE.read_bytes()
+        self.sample = build_summary(SAMPLE_ID, SAMPLE_FILE.name, sample, parse_csv(sample), None)
 
-    def parse(self, raw: bytes) -> CsvData:
-        return parse_csv(raw, max_rows=self.max_rows, max_cells=self.max_cells)
+    def upload_path(self) -> Path:
+        return self.uploads / f".{uuid4().hex}.part"
 
     def add(self, filename: str, raw: bytes, *, parent: DatasetSummary | None = None,
             types: dict[str, FieldType] | None = None, changes: list[dict] | None = None) -> DatasetSummary:
+        path = self.upload_path()
+        try:
+            with path.open("xb") as stream:
+                stream.write(raw)
+            return self.add_file(filename, path, len(raw), sha256(raw).hexdigest(),
+                                 parent=parent, types=types, changes=changes)
+        finally:
+            path.unlink(missing_ok=True)
+
+    def add_file(self, filename, pending, size, digest, *, parent=None, types=None, changes=None):
         dataset_id = uuid4().hex
         uploaded_at = datetime.now(UTC)
-        data = self.parse(raw)
-        data.types = types or {}
-        summary = build_summary(dataset_id, filename, raw, data, uploaded_at)
+        types = types or {}
+        with pending.open(encoding="utf-8-sig", newline="") as stream:
+            reader = CsvReader(stream, max_rows=self.capacity.max_rows, max_cells=self.capacity.max_cells,
+                               max_columns=self.capacity.max_columns, index=True)
+            columns, _, _, _ = column_statistics(reader, self.workspace, types)
+        summary = DatasetSummary(
+            id=dataset_id, filename=filename, size_bytes=size, sha256=digest, types=types, uploaded_at=uploaded_at,
+            row_count=reader.count, column_count=len(columns), columns=columns,
+            missing_cells=sum(column.missing for column in columns),
+        )
         if parent:
             summary.source_id = parent.source_id or parent.id
             summary.parent_id = parent.id
         path = self.uploads / f"{dataset_id}.csv"
-        output = path.open("xb")
+        pending.rename(path)
         try:
-            with output:
-                output.write(raw)
             with closing(sqlite3.connect(self.database)) as connection, connection:
                 connection.execute(
                     "INSERT INTO datasets VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (
-                        dataset_id, filename, len(raw), summary.row_count, summary.column_count,
+                        dataset_id, filename, size, summary.row_count, summary.column_count,
                         uploaded_at.isoformat(), summary.model_dump_json(),
                     ),
                 )
+                connection.execute("INSERT INTO csv_pages VALUES (?, ?, ?)",
+                                   (dataset_id, digest, json.dumps(reader.offsets)))
                 if parent:
                     record = {
                         "id": dataset_id, "filename": filename, "source_id": summary.source_id,
@@ -159,8 +193,15 @@ class DatasetStore:
         summary = DatasetSummary.model_validate_json(row[0])
         if not summary.sha256:
             # Recompute legacy float-based summaries without modifying the original database row.
-            raw = self.read_bytes(summary)
-            return build_summary(summary.id, summary.filename, raw, self.parse(raw), summary.uploaded_at)
+            with self.analysis_lock:
+                stream, digest = self.open_verified(summary)
+                with io.TextIOWrapper(stream, encoding="utf-8-sig", newline="") as text:
+                    reader = CsvReader(text)
+                    columns, _, _, _ = column_statistics(reader, self.workspace, summary.types)
+            return summary.model_copy(update={
+                "sha256": digest, "row_count": reader.count, "column_count": len(columns),
+                "columns": columns, "missing_cells": sum(c.missing for c in columns),
+            })
         return summary
 
     def history(self, dataset_id: str) -> list[dict]:
@@ -184,27 +225,71 @@ class DatasetStore:
             rows = connection.execute("SELECT name, steps FROM recipes ORDER BY rowid DESC")
             return [{"name": name, "steps": json.loads(steps)} for name, steps in rows]
 
-    def read_bytes(self, summary: DatasetSummary) -> bytes:
-        if summary.id == SAMPLE_ID:
-            return self.raw_sample
+    def open_verified(self, summary: DatasetSummary):
+        path = SAMPLE_FILE if summary.id == SAMPLE_ID else self.uploads / f"{summary.id}.csv"
         try:
-            raw = (self.uploads / f"{summary.id}.csv").read_bytes()
+            stream = path.open("rb")
         except OSError as exc:
             raise DatasetError("file_unavailable", "无法读取此数据集的本地文件。", 500) from exc
-        if summary.sha256 and sha256(raw).hexdigest() != summary.sha256:
-            raise DatasetError("checksum_mismatch", "文件校验失败，请核对本地备份。", 409)
-        return raw
+        try:
+            actual_hash = file_digest(stream, "sha256").hexdigest()
+            if summary.sha256 and actual_hash != summary.sha256:
+                raise DatasetError("checksum_mismatch", "文件校验失败，请核对本地备份。", 409)
+            stream.seek(0)
+            return stream, actual_hash
+        except OSError as exc:
+            stream.close()
+            raise DatasetError("file_unavailable", "无法读取此数据集的本地文件。", 500) from exc
+        except BaseException:
+            stream.close()
+            raise
 
-    def read_data(self, dataset_id: str) -> CsvData:
-        """Resolve an existing dataset before reading the unchanged CSV."""
+    @contextmanager
+    def open_csv(self, summary):
+        stream, _ = self.open_verified(summary)
+        with io.TextIOWrapper(stream, encoding="utf-8-sig", newline="") as text:
+            yield CsvReader(text)
+
+    def seek_reader(self, summary, reader, start):
+        with closing(sqlite3.connect(self.database)) as connection:
+            entry = connection.execute(
+                "SELECT offsets FROM csv_pages WHERE id=? AND checksum=?", (summary.id, summary.sha256)
+            ).fetchone()
+        if entry:
+            checkpoint = start // INDEX_STRIDE
+            reader.seek_page(json.loads(entry[0])[checkpoint], checkpoint * INDEX_STRIDE)
+        for _ in islice(reader, start - reader.count):
+            pass
+
+    @contextmanager
+    def open_at_row(self, summary, start):
+        with self.open_csv(summary) as reader:
+            self.seek_reader(summary, reader, start)
+            yield reader
+
+    def processing_data(self, summary):
+        self.capacity.check_processing(summary)
+        stream, digest = self.open_verified(summary)
+        with io.TextIOWrapper(stream, encoding="utf-8-sig", newline="") as text:
+            reader = CsvReader(text, max_cells=self.capacity.max_work_cells)
+            return CsvData(reader.columns, list(reader), summary.types.copy()), digest
+
+    def page(self, dataset_id: str, page: int, page_size: int, max_cell_chars: int | None = None) -> DatasetPage:
         summary = self.get(dataset_id)
-        data = self.parse(self.read_bytes(summary))
-        data.types = summary.types.copy()
-        return data
-
-    def page(self, dataset_id: str, page: int, page_size: int) -> DatasetPage:
-        data = self.read_data(dataset_id)
         start = (page - 1) * page_size
-        return DatasetPage(
-            page=page, page_size=page_size, total=len(data.rows), rows=data.rows[start : start + page_size]
-        )
+        rows = []
+        truncated = 0
+        if start < summary.row_count:
+            with self.open_at_row(summary, start) as reader:
+                for row in islice(reader, page_size):
+                    if max_cell_chars is not None:
+                        for i, cell in enumerate(row):
+                            if len(cell) > max_cell_chars:
+                                row[i] = cell[:max_cell_chars] + "…"
+                                truncated += 1
+                    rows.append(row)
+        else:
+            with self.open_csv(summary):
+                pass
+        return DatasetPage(page=page, page_size=page_size, total=summary.row_count, rows=rows,
+                           truncated_cells=truncated)

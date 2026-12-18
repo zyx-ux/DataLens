@@ -80,6 +80,16 @@ export interface DatasetPage {
   page_size: number
   total: number
   rows: string[][]
+  truncated_cells?: number
+}
+
+export interface Capacity {
+  max_upload_bytes: number
+  max_rows: number
+  max_columns: number
+  max_cells: number
+  max_work_bytes: number
+  max_work_cells: number
 }
 
 export interface FieldQuality extends Pick<ColumnStats, 'name' | 'type' | 'count' | 'missing' | 'unique'> {
@@ -182,11 +192,36 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   }
   if (!response.ok) {
     const error = await response.json().catch(() => null)
-    if (error?.message) throw new Error(error.message)
-    if (response.status === 422) throw new Error('参数无效，请检查字段和数值范围。')
-    throw new Error(`请求失败（HTTP ${response.status}），请重试。`)
+    throw requestError(response.status, error)
   }
   return response.json()
+}
+
+function requestError(status: number, error: { message?: string } | null) {
+  if (error?.message) return new Error(error.message)
+  if (status === 413) return new Error('请求超过当前文件或处理上限，请核对容量配置或拆分数据。')
+  if (status === 422) return new Error('参数无效，请检查字段和数值范围。')
+  return new Error(`请求失败（HTTP ${status}），请重试。`)
+}
+
+function uploadWithProgress(path: string, file: File, progress: (percent: number) => void) {
+  return new Promise<DatasetSummary>((resolve, reject) => {
+    const request = new XMLHttpRequest()
+    request.open('POST', `/api${path}`)
+    request.responseType = 'json'
+    request.setRequestHeader('Content-Type', 'text/csv')
+    request.upload.onprogress = (event) => {
+      if (event.lengthComputable) progress(Math.floor(100 * event.loaded / event.total))
+    }
+    request.upload.onload = () => progress(100)
+    request.onload = () => {
+      if (request.status >= 200 && request.status < 300 && request.response) resolve(request.response)
+      else reject(requestError(request.status, request.response))
+    }
+    request.onerror = () => reject(new Error('上传连接中断，请检查本地服务及代理的文件大小限制。'))
+    request.onabort = () => reject(new Error('上传已取消。'))
+    request.send(file)
+  })
 }
 
 function post<T>(path: string, body: object, signal?: AbortSignal) {
@@ -209,11 +244,13 @@ export const api = {
   save: (id: string, steps: Step[], filename: string, preview_hash: string) =>
     post<DatasetSummary>(`/datasets/${encodeURIComponent(id)}/versions`, { steps, filename, preview_hash }),
   history: (id: string) => request<VersionRecord[]>(`/datasets/${encodeURIComponent(id)}/versions`),
-  config: () => request<{ max_upload_bytes: number }>('/config'),
+  config: () => request<Capacity>('/config'),
   list: () => request<DatasetItem[]>('/datasets'),
   summary: (id: string) => request<DatasetSummary>(`/datasets/${encodeURIComponent(id)}`),
-  rows: (id: string, page: number, pageSize: number) =>
-    request<DatasetPage>(`/datasets/${encodeURIComponent(id)}/rows?page=${page}&page_size=${pageSize}`),
+  rows: (id: string, page: number, pageSize: number, maxCellChars?: number) => {
+    const limit = maxCellChars === undefined ? '' : `&max_cell_chars=${maxCellChars}`
+    return request<DatasetPage>(`/datasets/${encodeURIComponent(id)}/rows?page=${page}&page_size=${pageSize}${limit}`)
+  },
   quality: (id: string, signal?: AbortSignal) =>
     request<QualityReport>(`/datasets/${encodeURIComponent(id)}/quality`, { signal }),
   duplicates: (id: string, fields: string[], signal?: AbortSignal) =>
@@ -222,10 +259,13 @@ export const api = {
     qualityRequest<OutlierReport>(id, 'outliers', params, signal),
   time: (id: string, params: TimeRequest, signal?: AbortSignal) =>
     qualityRequest<TimeReport>(id, 'time', params, signal),
-  upload: (file: File) =>
-    request<DatasetSummary>(`/datasets?${new URLSearchParams({ filename: file.name })}`, {
+  upload: (file: File, progress?: (percent: number) => void) => {
+    const path = `/datasets?${new URLSearchParams({ filename: file.name })}`
+    if (progress) return uploadWithProgress(path, file, progress)
+    return request<DatasetSummary>(path, {
       method: 'POST',
       headers: { 'Content-Type': 'text/csv' },
       body: file,
-    }),
+    })
+  },
 }

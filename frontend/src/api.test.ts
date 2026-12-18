@@ -29,6 +29,30 @@ describe('dataset API', () => {
     await expect(api.upload(new File(['a\n1'], 'large.csv'))).rejects.toThrow('文件超过大小上限。')
   })
 
+  it('reports upload transfer progress and forwards the server analysis response', async () => {
+    const file = new File(['a\n1'], 'sample.csv')
+    const progress = vi.fn()
+    class UploadRequest {
+      upload: { onprogress?: (event: { lengthComputable: boolean; loaded: number; total: number }) => void;
+                onload?: () => void } = {}
+      onload?: () => void
+      status = 201
+      response = { id: 'new' }
+      open = vi.fn()
+      setRequestHeader = vi.fn()
+      send(body: File) {
+        expect(body).toBe(file)
+        expect(this.open).toHaveBeenCalledWith('POST', '/api/datasets?filename=sample.csv')
+        this.upload.onprogress?.({ lengthComputable: true, loaded: 1, total: 3 })
+        this.upload.onload?.()
+        this.onload?.()
+      }
+    }
+    vi.stubGlobal('XMLHttpRequest', UploadRequest)
+    await expect(api.upload(file, progress)).resolves.toEqual({ id: 'new' })
+    expect(progress.mock.calls).toEqual([[33], [100]])
+  })
+
   it('reports an unreachable backend', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
     await expect(api.list()).rejects.toThrow('无法连接到 DataLens 后端')

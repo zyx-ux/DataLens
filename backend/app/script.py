@@ -22,7 +22,7 @@ def runtime_source() -> str:
 
 
 def python_script(parent: DatasetSummary, steps: list[dict], output_hash: str,
-                  max_rows: int, max_cells: int, max_bytes: int) -> str:
+                  max_rows: int, max_cells: int, max_bytes: int, max_columns: int, input_cells: int) -> str:
     return f'''"""DataLens {__version__} · Python 3.12
 pip install pandas==3.0.1 numpy==2.4.2 pydantic
 python process.py input.csv output.csv
@@ -32,7 +32,7 @@ python process.py input.csv output.csv
 """
 import argparse
 import sys
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from pathlib import Path
 
 STEPS = {steps!r}
@@ -47,12 +47,15 @@ def main():
     parser.add_argument("source", type=Path)
     parser.add_argument("destination", type=Path)
     args = parser.parse_args()
-    raw = args.source.read_bytes()
-    if sha256(raw).hexdigest() != INPUT_SHA256:
-        raise SystemExit("输入文件与父版本校验值不一致")
-    data = parse_csv(raw, max_rows={max_rows}, max_cells={max_cells})
+    with args.source.open("rb") as source:
+        if file_digest(source, "sha256").hexdigest() != INPUT_SHA256:
+            raise SystemExit("输入文件与父版本校验值不一致")
+        source.seek(0)
+        with io.TextIOWrapper(source, encoding="utf-8-sig", newline="") as text:
+            reader = CsvReader(text, max_rows={max_rows}, max_cells={input_cells})
+            data = CsvData(reader.columns, list(reader))
     data.types = {parent.types!r}
-    output, changes = run(data, STEPS, max_cells={max_cells}, max_bytes={max_bytes})
+    output, changes = run(data, STEPS, max_cells={max_cells}, max_bytes={max_bytes}, max_columns={max_columns})
     if sha256(output).hexdigest() != OUTPUT_SHA256:
         raise SystemExit("结果校验失败，请核对运行环境")
     with args.destination.open("xb") as target:

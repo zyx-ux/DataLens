@@ -91,13 +91,18 @@ class Save(Plan):
     preview_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
-def process(store: DatasetStore, dataset_id: str, plan: Plan, max_bytes: int) -> DatasetSummary | dict:
+def process(store: DatasetStore, dataset_id: str, plan: Plan) -> DatasetSummary | dict:
     parent = store.get(dataset_id)
-    data = store.parse(store.read_bytes(parent))
-    data.types = parent.types.copy()
+    data, input_hash = store.processing_data(parent)
+    parent = parent.model_copy(update={"sha256": input_hash})
+    limits = store.capacity
+    max_cells = min(limits.max_cells, limits.max_work_cells)
+    max_bytes = min(limits.max_upload_bytes, limits.max_work_bytes)
     before = {"columns": data.columns.copy(), "rows": [row.copy() for row in data.rows[:10]]}
     steps = [step.model_dump() for step in plan.steps]
-    raw, changes = run(data, steps, store.max_cells, max_bytes)
+    raw, changes = run(data, steps, max_cells, max_bytes, limits.max_columns)
+    if len(data.rows) > limits.max_rows:
+        raise DatasetError("dataset_too_large", "派生结果超过当前导入行数上限。", 413)
     digest = sha256(parent.id.encode())
     digest.update(parent.sha256.encode())
     digest.update(Plan(steps=plan.steps).model_dump_json().encode())
@@ -109,6 +114,7 @@ def process(store: DatasetStore, dataset_id: str, plan: Plan, max_bytes: int) ->
         types = data.types
         del data  # Release the working table before reparsing the serialized version.
         return store.add(plan.filename, raw, parent=parent, types=types, changes=changes)
-    script = python_script(parent, steps, sha256(raw).hexdigest(), store.max_rows, store.max_cells, max_bytes)
+    script = python_script(parent, steps, sha256(raw).hexdigest(), parent.row_count, max_cells,
+                           max_bytes, limits.max_columns, limits.max_work_cells)
     return {"before": before, "after": {"columns": data.columns, "rows": data.rows[:10]},
             "changes": changes, "preview_hash": fingerprint, "script": script}

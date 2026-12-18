@@ -10,6 +10,6 @@ defineEmits<{ retry: [] }>()
     <button class="secondary-button" @click="$emit('retry')">重新分析</button>
   </div>
   <div v-else-if="loading" class="card feedback-card" role="status">
-    <LoaderCircle class="q-spin" :size="18" /> 正在分析数据…
+    <LoaderCircle class="q-spin" :size="18" /> 正在分析全量数据，大文件可能需要更长时间…
   </div>
 </template>

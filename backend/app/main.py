@@ -1,5 +1,7 @@
 import os
 from contextlib import asynccontextmanager
+from dataclasses import asdict
+from hashlib import sha256
 from pathlib import Path
 from typing import Annotated
 from urllib.parse import quote
@@ -7,30 +9,35 @@ from urllib.parse import quote
 from fastapi import FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.background import BackgroundTask
 from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from . import __version__
-from .csv_analysis import MAX_CELLS, MAX_ROWS, DatasetError
+from .capacity import Capacity
+from .csv_analysis import MAX_ROWS, DatasetError
+from .file_analysis import duplicate_statistics, file_quality, project_columns
 from .preprocess import Plan, Recipe, Save, process
 from .quality import (
     DuplicateReport, DuplicateRequest, OutlierReport, OutlierRequest, QualityReport,
-    analyze_duplicates, analyze_outliers, quality_report,
+    analyze_outliers,
 )
 from .store import DatasetItem, DatasetPage, DatasetStore, DatasetSummary
 from .time_quality import TimeReport, TimeRequest, analyze_time
 
-MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 DEFAULT_DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 
 
-def create_app(data_dir: Path | None = None, max_upload_bytes: int = MAX_UPLOAD_BYTES,
-               *, max_rows: int = MAX_ROWS, max_cells: int = MAX_CELLS) -> FastAPI:
+def create_app(data_dir: Path | None = None, max_upload_bytes: int | None = None, *,
+               max_rows: int | None = None, max_cells: int | None = None, max_columns: int | None = None,
+               max_work_cells: int | None = None, max_work_bytes: int | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(application: FastAPI):
         resolved_dir = data_dir or Path(os.environ.get("DATALENS_DATA_DIR") or DEFAULT_DATA_DIR)
-        application.state.datasets = DatasetStore(resolved_dir, max_rows, max_cells)
+        limits = Capacity.from_env(max_upload_bytes=max_upload_bytes, max_rows=max_rows, max_cells=max_cells,
+                                   max_columns=max_columns, max_work_cells=max_work_cells, max_work_bytes=max_work_bytes)
+        application.state.datasets = DatasetStore(resolved_dir, limits)
         yield
 
     application = FastAPI(title="DataLens", version=__version__, lifespan=lifespan)
@@ -41,6 +48,12 @@ def create_app(data_dir: Path | None = None, max_upload_bytes: int = MAX_UPLOAD_
     @application.exception_handler(DatasetError)
     async def dataset_error(_request: Request, error: DatasetError):
         return JSONResponse(status_code=error.status, content={"code": error.code, "message": str(error)})
+
+    @application.exception_handler(OSError)
+    async def storage_error(_request: Request, _error: OSError):
+        return JSONResponse(status_code=507, content={
+            "code": "storage_unavailable", "message": "无法读写分析临时文件，请检查数据目录权限和可用磁盘空间。",
+        })
 
     @application.exception_handler(RequestValidationError)
     async def parameter_error(request: Request, error: RequestValidationError):
@@ -55,8 +68,8 @@ def create_app(data_dir: Path | None = None, max_upload_bytes: int = MAX_UPLOAD_
         return {"status": "ok"}
 
     @application.get("/api/config")
-    def config() -> dict[str, int]:
-        return {"max_upload_bytes": max_upload_bytes}
+    def config(request: Request) -> dict[str, int]:
+        return asdict(request.app.state.datasets.capacity)
 
     @application.get("/api/datasets")
     def datasets(request: Request) -> list[DatasetItem]:
@@ -88,21 +101,34 @@ def create_app(data_dir: Path | None = None, max_upload_bytes: int = MAX_UPLOAD_
         if media_type not in {"text/csv", "application/octet-stream"}:
             raise DatasetError("unsupported_media_type", "请求体须为 CSV 文件的原始字节。", 415)
 
+        store: DatasetStore = request.app.state.datasets
+        limit = store.capacity.max_upload_bytes
+
         def file_too_large() -> DatasetError:
-            limit_mib = max_upload_bytes / (1024 * 1024)
+            limit_mib = limit / 1024**2
             return DatasetError("file_too_large", f"文件大小超过 {limit_mib:g} MiB 上限。", 413)
 
         length = request.headers.get("content-length", "")
-        if length.isdecimal() and int(length) > max_upload_bytes:
+        if length.isdecimal() and int(length) > limit:
             raise file_too_large()
-        chunks = bytearray()
-        async for chunk in request.stream():
-            if len(chunks) + len(chunk) > max_upload_bytes:
-                raise file_too_large()
-            chunks.extend(chunk)
+        pending = store.upload_path()
+        digest, size = sha256(), 0
 
-        store: DatasetStore = request.app.state.datasets
-        return await run_in_threadpool(store.add, name, bytes(chunks))
+        def finish():
+            with store.analysis_lock:
+                return store.add_file(name, pending, size, digest.hexdigest())
+
+        try:
+            with pending.open("xb") as stream:
+                async for chunk in request.stream():
+                    size += len(chunk)
+                    if size > limit:
+                        raise file_too_large()
+                    await run_in_threadpool(stream.write, chunk)
+                    digest.update(chunk)
+            return await run_in_threadpool(finish)
+        finally:
+            pending.unlink(missing_ok=True)
 
     @application.get("/api/datasets/{dataset_id}")
     def summary(request: Request, dataset_id: str) -> DatasetSummary:
@@ -114,47 +140,77 @@ def create_app(data_dir: Path | None = None, max_upload_bytes: int = MAX_UPLOAD_
         dataset_id: str,
         page: Annotated[int, Query(ge=1)] = 1,
         page_size: Annotated[int, Query(ge=1, le=100)] = 10,
+        max_cell_chars: Annotated[int | None, Query(ge=1, le=4096)] = None,
     ) -> DatasetPage:
-        if page > max_rows:
+        if page > MAX_ROWS:
             raise DatasetError("invalid_page", "页码超出上限。", 422)
-        return request.app.state.datasets.page(dataset_id, page, page_size)
+        return request.app.state.datasets.page(dataset_id, page, page_size, max_cell_chars)
 
     @application.post("/api/datasets/{dataset_id}/preview")
     def process_preview(request: Request, dataset_id: str, plan: Plan) -> dict:
-        return process(request.app.state.datasets, dataset_id, plan, max_upload_bytes)
+        store = request.app.state.datasets
+        with store.analysis_lock:
+            return process(store, dataset_id, plan)
 
     @application.post("/api/datasets/{dataset_id}/versions", status_code=201)
     def save_version(request: Request, dataset_id: str, plan: Save) -> DatasetSummary:
-        return process(request.app.state.datasets, dataset_id, plan, max_upload_bytes)
+        store = request.app.state.datasets
+        with store.analysis_lock:
+            return process(store, dataset_id, plan)
 
     @application.get("/api/datasets/{dataset_id}/versions")
     def history(request: Request, dataset_id: str) -> list[dict]:
         return request.app.state.datasets.history(dataset_id)
 
     @application.get("/api/datasets/{dataset_id}/csv")
-    def export_csv(request: Request, dataset_id: str) -> Response:
+    def export_csv(request: Request, dataset_id: str) -> StreamingResponse:
         store = request.app.state.datasets
         summary = store.get(dataset_id)
-        return Response(store.read_bytes(summary), media_type="text/csv", headers={
+        stream, _ = store.open_verified(summary)
+
+        def chunks():
+            with stream:
+                yield from iter(lambda: stream.read(1024**2), b"")
+
+        return StreamingResponse(chunks(), media_type="text/csv", background=BackgroundTask(stream.close), headers={
             "Content-Disposition": f"attachment; filename=\"{summary.id}.csv\"; filename*=UTF-8''{quote(summary.filename, safe='')}",
+            "Content-Length": str(summary.size_bytes),
             "X-Content-Type-Options": "nosniff",
         })
 
     @application.get("/api/datasets/{dataset_id}/quality")
     def quality(request: Request, dataset_id: str) -> QualityReport:
-        return quality_report(request.app.state.datasets.read_data(dataset_id))
+        store = request.app.state.datasets
+        with store.analysis_lock:
+            summary = store.get(dataset_id)
+            with store.open_csv(summary) as rows:
+                return file_quality(rows, lambda: store.open_csv(summary), summary, store.workspace)
 
     @application.post("/api/datasets/{dataset_id}/quality/duplicates")
     def duplicates(request: Request, dataset_id: str, options: DuplicateRequest) -> DuplicateReport:
-        return analyze_duplicates(request.app.state.datasets.read_data(dataset_id), options)
+        store = request.app.state.datasets
+        with store.analysis_lock:
+            summary = store.get(dataset_id)
+            with store.open_csv(summary) as rows:
+                return duplicate_statistics(rows, options.fields, store.workspace,
+                                            replay=lambda start: store.open_at_row(summary, start))
 
     @application.post("/api/datasets/{dataset_id}/quality/outliers")
     def outliers(request: Request, dataset_id: str, options: OutlierRequest) -> OutlierReport:
-        return analyze_outliers(request.app.state.datasets.read_data(dataset_id), options)
+        store = request.app.state.datasets
+        with store.analysis_lock:
+            summary = store.get(dataset_id)
+            with store.open_csv(summary) as rows:
+                data = project_columns(rows, [options.field])
+                data.types = summary.types
+                return analyze_outliers(data, options)
 
     @application.post("/api/datasets/{dataset_id}/quality/time")
     def time_quality(request: Request, dataset_id: str, options: TimeRequest) -> TimeReport:
-        return analyze_time(request.app.state.datasets.read_data(dataset_id), options)
+        store = request.app.state.datasets
+        fields = list(dict.fromkeys(field for field in (options.field, options.group_field) if field is not None))
+        with store.analysis_lock, store.open_csv(store.get(dataset_id)) as rows:
+            return analyze_time(project_columns(rows, fields), options)
 
     return application
 

@@ -14,6 +14,8 @@ import pandas as pd
 from .csv_analysis import MAX_COLUMNS, NUMBER, CsvData, DatasetError, infer_type, safe_number, scaled_values
 from .quality import _numeric
 
+MAX_CATEGORIES = 128
+
 
 def invalid(message: str):
     raise DatasetError("invalid_operation", message, 422)
@@ -156,7 +158,7 @@ def fit_categories(values: list[str], order: list[str]) -> list[str]:
     for value in values:
         if value:
             categories.add(value)
-            if len(categories) > MAX_COLUMNS or len(value) > 256:
+            if len(categories) > MAX_CATEGORIES or len(value) > 256:
                 invalid("编码最多支持 128 个类别，每个类别最多 256 字符。")
     if not categories:
         invalid("全缺失字段无法编码。")
@@ -165,7 +167,7 @@ def fit_categories(values: list[str], order: list[str]) -> list[str]:
     return order or sorted(categories)
 
 
-def encode(data: CsvData, index: int, values: list[str], step: dict, max_cells: int) -> int:
+def encode(data: CsvData, index: int, values: list[str], step: dict, max_cells: int, max_columns: int) -> int:
     categories = step["order"]
     name = data.columns[index]
     data.types.pop(name, None)
@@ -176,13 +178,13 @@ def encode(data: CsvData, index: int, values: list[str], step: dict, max_cells: 
     else:
         names = [f"{name}={value}" for value in categories]
         width = len(data.columns) - 1 + len(names)
-        if width > MAX_COLUMNS or width * len(values) > max_cells:
+        if width > max_columns or width * len(values) > max_cells:
             invalid("One-Hot 展开将超过字段或单元格上限。")
         for new in names:
             check_name(data, new)
         data.columns[index:index + 1] = names
         for row, value in zip(data.rows, values):
-            row[index:index + 1] = [str(int(value == key)) if value else "" for key in categories]
+            row[index:index + 1] = [("1" if value == key else "0") if value else "" for key in categories]
     return sum(bool(value) for value in values)
 
 
@@ -228,7 +230,7 @@ def filter_rows(data: CsvData, values: list[str], step: dict):
     data.rows = [row for row, text in zip(data.rows, values) if text and compare(parse(text), target)]
 
 
-def apply_step(data: CsvData, step: dict, max_cells: int, max_bytes: int) -> int:
+def apply_step(data: CsvData, step: dict, max_cells: int, max_bytes: int, max_columns: int) -> int:
     op = step["op"]
     count = len(data.rows)
     if op == "deduplicate":
@@ -281,7 +283,7 @@ def apply_step(data: CsvData, step: dict, max_cells: int, max_bytes: int) -> int
     values = [row[index].strip() for row in data.rows]
     if op == "encode":
         step["order"] = fit_categories(values, step["order"])
-        return encode(data, index, values, step, max_cells)
+        return encode(data, index, values, step, max_cells, max_columns)
     if op == "scale":
         numbers = measurements(values)
         replacements = transform_scale(numbers, fit_scale(numbers, step["method"]))
@@ -293,6 +295,10 @@ def apply_step(data: CsvData, step: dict, max_cells: int, max_bytes: int) -> int
         filter_rows(data, values, step)
         return count - len(data.rows)
     if op == "outliers":
+        if step["action"] == "mark":
+            width = len(data.columns) + 1
+            if width > max_columns or width * count > max_cells:
+                invalid("异常标记将超过字段或单元格上限。")
         return outliers(data, index, values, step)
     if op == "missing":
         if step["method"] == "delete":
@@ -315,16 +321,17 @@ def metrics(data: CsvData) -> dict:
             "missing": sum(not cell.strip() for row in data.rows for cell in row)}
 
 
-def run(data: CsvData, steps: list[dict], max_cells: int, max_bytes: int) -> tuple[bytes, list[dict]]:
+def run(data: CsvData, steps: list[dict], max_cells: int, max_bytes: int,
+        max_columns: int = MAX_COLUMNS) -> tuple[bytes, list[dict]]:
     changes = []
     before = metrics(data)
     for number, step in enumerate(steps, 1):
         try:
             step = step.copy()
-            affected = apply_step(data, step, max_cells, max_bytes)
+            affected = apply_step(data, step, max_cells, max_bytes, max_columns)
             if not data.rows:
                 invalid("结果为空，请调整条件，至少保留一条记录。")
-            if len(data.columns) > MAX_COLUMNS or len(data.columns) * len(data.rows) > max_cells:
+            if len(data.columns) > max_columns or len(data.columns) * len(data.rows) > max_cells:
                 invalid("结果超出字段或单元格上限。")
             after = metrics(data)
             changes.append({"step": step, "before": before, "after": after, "affected": affected})

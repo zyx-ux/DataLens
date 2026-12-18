@@ -10,9 +10,12 @@ import numpy as np
 import pandas as pd
 from pydantic import BaseModel
 
-MAX_ROWS = 100_000
-MAX_COLUMNS = 128
-MAX_CELLS = 500_000
+MAX_ROWS = 1_000_000
+MAX_COLUMNS = 500
+MAX_CELLS = 20_000_000
+# Keep records accepted under the historical 10 MiB file ceiling readable.
+MAX_RECORD_CHARS = 10 * 2**20
+INDEX_STRIDE = 512
 INTEGER = re.compile(r"[+-]?(?:0|[1-9][0-9]*)")
 NUMBER = re.compile(r"[+-]?(?:(?:0|[1-9][0-9]*)(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
 ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}(?:[T ][0-9]{2}:[0-9]{2}.*)?")
@@ -54,42 +57,78 @@ class ColumnStats(BaseModel):
     numeric: NumericStats | None = None
 
 
-def parse_csv(raw: bytes, *, max_rows: int | None = None, max_cells: int | None = None) -> CsvData:
-    max_rows = max_rows or MAX_ROWS
-    max_cells = max_cells or MAX_CELLS
-    try:
-        text = raw.decode("utf-8-sig")
-    except UnicodeDecodeError as exc:
-        raise DatasetError("invalid_encoding", "请将 CSV 保存为 UTF-8 或 UTF-8 BOM 编码后重新上传。") from exc
-    if "\x00" in text:
-        raise DatasetError("invalid_csv", "CSV 包含无效的空字符。")
-
-    reader = csv.reader(io.StringIO(text, newline=""), strict=True)
-    try:
-        columns = [name.strip() for name in next(reader, [])]
-        if not columns or "" in columns or len(set(columns)) != len(columns):
+class CsvReader:
+    def __init__(self, stream, *, max_rows=None, max_cells=None, max_columns=None, index=False):
+        self.stream = stream
+        self.record_chars = 0
+        # Using readline explicitly keeps TextIOWrapper.tell() available for checkpoints.
+        self.reader = csv.reader(iter(self._line, ""), strict=True)
+        self.columns = [name.strip() for name in self._record() or []]
+        width = len(self.columns)
+        if not width or "" in self.columns or len(set(self.columns)) != width:
             raise DatasetError("invalid_header", "第一行必须包含非空且互不重复的列名。")
-        if len(columns) > MAX_COLUMNS:
-            raise DatasetError("dataset_too_large", f"CSV 最多支持 {MAX_COLUMNS:,} 列。", 413)
+        max_columns = MAX_COLUMNS if max_columns is None else max_columns
+        if width > max_columns:
+            raise DatasetError("dataset_too_large", f"CSV 有 {width:,} 列，当前最多支持 {max_columns:,} 列。", 413)
+        self.max_rows = MAX_ROWS if max_rows is None else max_rows
+        self.max_cells = MAX_CELLS if max_cells is None else max_cells
+        self.row_limit = min(self.max_rows, self.max_cells // width)
+        self.count = 0
+        self.offsets = [] if index else None
 
-        rows: list[list[str]] = []
-        row_limit = min(max_rows, max_cells // len(columns))
-        for row in reader:
-            if not row:
-                continue
-            if len(row) != len(columns):
-                raise DatasetError("invalid_row", f"第 {reader.line_num:,} 行所处记录的字段数与表头不一致。")
-            if len(rows) == row_limit:
+    def _line(self):
+        line = self.stream.readline(MAX_RECORD_CHARS - self.record_chars + 1)
+        self.record_chars += len(line)
+        if self.record_chars > MAX_RECORD_CHARS:
+            raise DatasetError("record_too_large", f"单条 CSV 记录最多支持 {MAX_RECORD_CHARS:,} 个字符。", 413)
+        if "\x00" in line:
+            raise DatasetError("invalid_csv", "CSV 包含无效的空字符。")
+        return line
+
+    def _record(self):
+        self.record_chars = 0
+        try:
+            return next(self.reader, None)
+        except UnicodeDecodeError as exc:
+            raise DatasetError("invalid_encoding", "请将 CSV 保存为 UTF-8 或 UTF-8 BOM 编码后重新上传。") from exc
+        except csv.Error as exc:
+            raise DatasetError("invalid_csv", f"CSV 第 {self.reader.line_num:,} 行附近的格式无效或字段过长。") from exc
+
+    def seek_page(self, offset, count):
+        self.stream.seek(offset)
+        self.count = count
+
+    def __iter__(self):
+        while True:
+            checkpoint = None
+            if self.offsets is not None and self.count % INDEX_STRIDE == 0:
+                checkpoint = self.stream.tell()
+            row = self._record()
+            while row == []:
+                row = self._record()
+            if row is None:
+                if not self.count:
+                    raise DatasetError("empty_dataset", "CSV 需包含至少一条数据记录。")
+                break
+            if len(row) != len(self.columns):
+                raise DatasetError("invalid_row", f"第 {self.reader.line_num:,} 行所处记录的字段数与表头不一致。")
+            if self.count >= self.row_limit:
                 raise DatasetError(
-                    "dataset_too_large", f"CSV 最多支持 {max_rows:,} 行及 {max_cells:,} 个数据单元格。", 413
+                    "dataset_too_large",
+                    f"此 CSV 有 {len(self.columns):,} 列，最多可导入 {self.row_limit:,} 行"
+                    f"（当前上限 {self.max_rows:,} 行、{self.max_cells:,} 个数据单元格）。"
+                    "可拆分文件、减少列数或调整服务容量配置。", 413,
                 )
-            rows.append(row)
-    except csv.Error as exc:
-        raise DatasetError("invalid_csv", f"CSV 第 {reader.line_num:,} 行附近的格式无效或字段过长。") from exc
+            if checkpoint is not None:
+                self.offsets.append(checkpoint)
+            self.count += 1
+            yield row
 
-    if not rows:
-        raise DatasetError("empty_dataset", "CSV 需包含至少一条数据记录。")
-    return CsvData(columns, rows)
+
+def parse_csv(raw: bytes, *, max_rows=None, max_cells=None, max_columns=None) -> CsvData:
+    with io.TextIOWrapper(io.BytesIO(raw), encoding="utf-8-sig", newline="") as stream:
+        reader = CsvReader(stream, max_rows=max_rows, max_cells=max_cells, max_columns=max_columns)
+        return CsvData(reader.columns, list(reader))
 
 
 def is_iso_datetime(value: str) -> bool:
@@ -165,25 +204,22 @@ def describe_numeric(values: pd.Series) -> NumericStats:
     )
 
 
+def describe_values(name: str, kind: FieldType, values: pd.Series, row_count: int) -> ColumnStats:
+    column = ColumnStats(name=name, type=kind, count=len(values),
+                         missing=row_count - len(values), unique=int(values.nunique()))
+    if kind in ("integer", "number"):
+        column.numeric = describe_numeric(values)
+    elif not values.empty:
+        frequencies = values.value_counts()
+        column.top = str(frequencies.index[0])
+        column.frequency = int(frequencies.iloc[0])
+    return column
+
+
 def describe_columns(data: CsvData) -> list[ColumnStats]:
-    frame = pd.DataFrame(data.rows, columns=data.columns, dtype="str")
     columns = []
-    for name in data.columns:
-        trimmed = frame[name].str.strip()
-        present = trimmed[trimmed.ne("")]
-        kind, values = infer_type(present, data.types.get(name))
-        column = ColumnStats(
-            name=name,
-            type=kind,
-            count=len(values),
-            missing=len(frame) - len(values),
-            unique=int(values.nunique()),
-        )
-        if kind in ("integer", "number"):
-            column.numeric = describe_numeric(values)
-        elif not values.empty:
-            frequencies = values.value_counts()
-            column.top = str(frequencies.index[0])
-            column.frequency = int(frequencies.iloc[0])
-        columns.append(column)
+    for i, name in enumerate(data.columns):
+        trimmed = pd.Series([row[i].strip() for row in data.rows], dtype="str")
+        kind, values = infer_type(trimmed[trimmed.ne("")], data.types.get(name))
+        columns.append(describe_values(name, kind, values, len(trimmed)))
     return columns
